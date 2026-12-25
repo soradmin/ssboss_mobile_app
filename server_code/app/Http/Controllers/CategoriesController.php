@@ -18,6 +18,7 @@ use App\Models\SubCategory;
 use App\Models\SubCategoryLang;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 
 class CategoriesController extends ControllerHelper
 {
@@ -46,10 +47,13 @@ class CategoriesController extends ControllerHelper
                     $join->on('cl.category_id', '=', 'categories.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select($this->categoryLangSelect());
 
                 if ($request->q) {
-                    $query = $query->where('cl.title', 'LIKE', "%{$request->q}%");
+                    $query = $query->where(function ($q) use ($request) {
+                        $q->where('cl.title', 'LIKE', "%{$request->q}%")
+                            ->orWhere('categories.title', 'LIKE', "%{$request->q}%");
+                    });
                 }
 
                 $query = $query->with(['child' => function ($query) use ($lang) {
@@ -57,7 +61,7 @@ class CategoriesController extends ControllerHelper
                         $join->on('cl.category_id', '=', 'categories.id');
                         $join->where('cl.lang', $lang);
                     });
-                    $query->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description' , 'cl.meta_keywords');
+                    $query->select($this->categoryLangSelect());
                 }]);
 
             } else {
@@ -103,7 +107,10 @@ class CategoriesController extends ControllerHelper
                 if ($request->q) {
                     $query = $query->where('cl.title', 'LIKE', "%{$request->q}%");
                 }
-                $query = $query->select('categories.id', 'cl.title');
+                $query = $query->select(
+                    'categories.id',
+                    DB::raw('COALESCE(NULLIF(cl.title, ""), categories.title) as title')
+                );
 
             } else {
 
@@ -145,7 +152,7 @@ class CategoriesController extends ControllerHelper
                     $join->on('cl.category_id', '=', 'categories.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select($this->categoryLangSelect());
             }
 
             $category = $query->find($id);
@@ -171,6 +178,8 @@ class CategoriesController extends ControllerHelper
         try {
 
             $lang = $request->header('language');
+
+            Utils::normalizeRequestSlug($request, 'category');
 
             $validate = Validation::category($request);
             if ($validate) {
@@ -260,7 +269,7 @@ class CategoriesController extends ControllerHelper
                     $join->on('cl.category_id', '=', 'categories.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select($this->categoryLangSelect());
             }
 
             $category = $query->find($id);
@@ -380,7 +389,7 @@ class CategoriesController extends ControllerHelper
                     $join->on('cl.category_id', '=', 'categories.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select($this->categoryLangSelect());
             }
 
             $category = $query->find($id);
@@ -392,5 +401,19 @@ class CategoriesController extends ControllerHelper
             return response()->json(Validation::error($request->token, $ex->getMessage()));
         }
 
+    }
+
+    /**
+     * Avoid NULL lang columns wiping categories.title when locale row is missing.
+     */
+    private function categoryLangSelect(): array
+    {
+        return [
+            'categories.*',
+            DB::raw('COALESCE(NULLIF(cl.title, ""), categories.title) as title'),
+            DB::raw('COALESCE(NULLIF(cl.meta_title, ""), categories.meta_title) as meta_title'),
+            DB::raw('COALESCE(NULLIF(cl.meta_description, ""), categories.meta_description) as meta_description'),
+            DB::raw('COALESCE(NULLIF(cl.meta_keywords, ""), categories.meta_keywords) as meta_keywords'),
+        ];
     }
 }

@@ -37,6 +37,7 @@ use App\Models\WysiwygImage;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 
 class ProductsController extends ControllerHelper
 {
@@ -81,13 +82,15 @@ class ProductsController extends ControllerHelper
                     $join->where('pl.lang', $lang);
                 });
 
+                // COALESCE: if *_langs has no row for this locale, keep the base title
+                // (otherwise PDO overwrites title with NULL → "Н/Д" / empty dropdowns).
                 $query = $query->with(['brand' => function ($query) use ($lang) {
                     $query->leftJoin('brand_langs as bl',
                         function ($join) use ($lang) {
                             $join->on('brands.id', '=', 'bl.brand_id');
                             $join->where('bl.lang', $lang);
                         })
-                        ->select('brands.title', 'brands.id', 'bl.title');
+                        ->select('brands.id', DB::raw('COALESCE(NULLIF(bl.title, ""), brands.title) as title'));
                 }]);
 
                 $query = $query->with(['tax_rules' => function ($query) use ($lang) {
@@ -96,7 +99,7 @@ class ProductsController extends ControllerHelper
                             $join->on('tax_rules.id', '=', 'trl.tax_rule_id');
                             $join->where('trl.lang', $lang);
                         })
-                        ->select('tax_rules.title', 'tax_rules.id', 'trl.*');
+                        ->select('tax_rules.id', DB::raw('COALESCE(NULLIF(trl.title, ""), tax_rules.title) as title'));
                 }]);
 
                 $query = $query->with(['product_categories' => function($query) use ($lang){
@@ -106,7 +109,13 @@ class ProductsController extends ControllerHelper
                                 $join->on('categories.id', '=', 'cl.category_id');
                                 $join->where('cl.lang', $lang);
                             })
-                            ->select('categories.*', 'cl.title', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                            ->select(
+                                'categories.*',
+                                DB::raw('COALESCE(NULLIF(cl.title, ""), categories.title) as title'),
+                                DB::raw('COALESCE(NULLIF(cl.meta_title, ""), categories.meta_title) as meta_title'),
+                                DB::raw('COALESCE(NULLIF(cl.meta_description, ""), categories.meta_description) as meta_description'),
+                                DB::raw('COALESCE(NULLIF(cl.meta_keywords, ""), categories.meta_keywords) as meta_keywords')
+                            );
                     }]);
                 }]);
 
@@ -120,32 +129,47 @@ class ProductsController extends ControllerHelper
                                         $join->on('attributes.id', '=', 'al.attribute_id');
                                         $join->where('al.lang', $lang);
                                     })
-                                    ->select('attributes.*', 'al.title');
+                                    ->select('attributes.*', DB::raw('COALESCE(NULLIF(al.title, ""), attributes.title) as title'));
                             }]);
                             $query->leftJoin('attribute_value_langs as avl',
                                 function ($join) use ($lang) {
                                     $join->on('attribute_values.id', '=', 'avl.attribute_value_id');
                                     $join->where('avl.lang', $lang);
                                 })
-                                ->select('attribute_values.*', 'avl.title');
+                                ->select('attribute_values.*',
+                                    DB::raw('COALESCE(NULLIF(avl.title, ""), attribute_values.title) as title'));
                         }]);
                     }]);
                 }]);
 
-                $query = $query->select('products.id', 'products.title', 'products.image',
-                    'products.unit', 'products.tax_rule_id', 'products.shipping_rule_id',
-                    'products.brand_id', 'products.purchased',
-                    'products.selling', 'products.offered', 'products.status',
-                    'products.created_at', 'pl.title', 'pl.description',
-                    'pl.overview', 'pl.unit', 'pl.badge',
-                    'pl.meta_title', 'pl.meta_description', 'pl.meta_keywords');
+                $query = $query->select(
+                    'products.id',
+                    'products.image',
+                    'products.tax_rule_id',
+                    'products.shipping_rule_id',
+                    'products.brand_id',
+                    'products.purchased',
+                    'products.selling',
+                    'products.offered',
+                    'products.status',
+                    'products.created_at',
+                    DB::raw('COALESCE(NULLIF(pl.title, ""), products.title) as title'),
+                    DB::raw('COALESCE(NULLIF(pl.unit, ""), products.unit) as unit'),
+                    DB::raw('COALESCE(NULLIF(pl.description, ""), products.description) as description'),
+                    DB::raw('COALESCE(NULLIF(pl.overview, ""), products.overview) as overview'),
+                    DB::raw('COALESCE(NULLIF(pl.badge, ""), products.badge) as badge'),
+                    DB::raw('COALESCE(NULLIF(pl.meta_title, ""), products.meta_title) as meta_title'),
+                    DB::raw('COALESCE(NULLIF(pl.meta_description, ""), products.meta_description) as meta_description'),
+                    DB::raw('COALESCE(NULLIF(pl.meta_keywords, ""), products.meta_keywords) as meta_keywords')
+                );
 
                 if ($request->q) {
                     $query = $query->whereHas('product_inventories', function ($query) use ($request) {
                         $query->where('sku','LIKE', "%{$request->q}%");
                     });
 
-                    $query = $query->orWhere('pl.title', 'LIKE', "%{$request->q}%");
+                    $query = $query->orWhere('pl.title', 'LIKE', "%{$request->q}%")
+                        ->orWhere('products.title', 'LIKE', "%{$request->q}%");
                 }
 
             } else {
@@ -211,75 +235,75 @@ class ProductsController extends ControllerHelper
     {
 
         try {
+            // Prefer the translation, but keep the base title when the language
+            // row is missing. New brands can store the name only in brand_langs.
             $lang = $request->header('language');
-
+            $res['brands'] = $this->dropdownTitles(
+                Brand::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'brand_langs',
+                'brand_id',
+                $lang
+            );
+            $res['categories'] = $this->dropdownTitles(
+                Category::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'category_langs',
+                'category_id',
+                $lang
+            );
+            $res['tax_rules'] = $this->dropdownTitles(
+                TaxRules::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'tax_rule_langs',
+                'tax_rule_id',
+                $lang
+            );
+            $res['shipping_rules'] = $this->dropdownTitles(
+                ShippingRule::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'shipping_rule_langs',
+                'shipping_rule_id',
+                $lang
+            );
+            $res['product_collections'] = $this->dropdownTitles(
+                ProductCollection::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'product_collection_langs',
+                'product_collection_id',
+                $lang
+            );
+            $res['bundle_deals'] = $this->dropdownTitles(
+                BundleDeal::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'bundle_deal_langs',
+                'bundle_deal_id',
+                $lang
+            );
+            $attributes = Attribute::with(['values' => function ($query) {
+                $query->select('id', 'title', 'attribute_id');
+            }])->orderBy('created_at', 'ASC')->get(['id', 'title']);
+            $res['attributes'] = $this->dropdownTitles($attributes, 'attribute_langs', 'attribute_id', $lang);
             if ($lang) {
-
-                $res['brands'] = Brand::leftJoin('brand_langs as bl',
-                    function ($join) use ($lang) {
-                        $join->on('brands.id', '=', 'bl.brand_id');
-                        $join->where('bl.lang', $lang);
-                    })->select('brands.title', 'brands.id', 'bl.title')
-                    ->orderBy('brands.created_at', 'ASC')->get();
-
-                $res['categories'] = Category::leftJoin('category_langs as cl',
-                    function ($join) use ($lang) {
-                        $join->on('categories.id', '=', 'cl.category_id');
-                        $join->where('cl.lang', $lang);
-                    })->select('categories.title', 'categories.id', 'cl.title')
-                    ->orderBy('categories.created_at', 'ASC')->get();
-
-                $res['tax_rules'] = TaxRules::leftJoin('tax_rule_langs as trl',
-                    function ($join) use ($lang) {
-                        $join->on('tax_rules.id', '=', 'trl.tax_rule_id');
-                        $join->where('trl.lang', $lang);
-                    })->select('tax_rules.title', 'tax_rules.id', 'trl.title')
-                    ->orderBy('tax_rules.created_at', 'ASC')->get();
-
-                $res['shipping_rules'] = ShippingRule::leftJoin('shipping_rule_langs as srl',
-                    function ($join) use ($lang) {
-                        $join->on('shipping_rules.id', '=', 'srl.shipping_rule_id')->where('srl.lang', $lang);
-                    })->select('shipping_rules.title', 'shipping_rules.id', 'srl.title')
-                    ->orderBy('shipping_rules.created_at', 'ASC')->get();
-
-                $res['product_collections'] = ProductCollection::leftJoin('product_collection_langs as pcl',
-                    function ($join) use ($lang) {
-                        $join->on('product_collections.id', '=', 'pcl.product_collection_id')
-                            ->where('pcl.lang', $lang);
-                    })->select('product_collections.title', 'product_collections.id', 'pcl.title')
-                    ->orderBy('product_collections.created_at', 'ASC')->get();
-
-                $res['bundle_deals'] = BundleDeal::leftJoin('bundle_deal_langs as bdl',
-                    function ($join) use ($lang) {
-                        $join->on('bundle_deals.id', '=', 'bdl.bundle_deal_id')
-                            ->where('bdl.lang', $lang);
-                    })->select('bundle_deals.title', 'bundle_deals.id', 'bdl.title')
-                    ->orderBy('bundle_deals.created_at', 'ASC')->get();
-
-
-                $res['attributes'] = Attribute::with(['values' => function ($query) use ($lang) {
-                    $query->leftJoin('attribute_value_langs as avl',
-                        function ($join) use ($lang) {
-                            $join->on('attribute_values.id', '=', 'avl.attribute_value_id');
-                            $join->where('avl.lang', $lang);
-                        })
-                        ->select('attribute_values.*', 'avl.title');
-                }])->leftJoin('attribute_langs as al',
-                    function ($join) use ($lang) {
-                        $join->on('attributes.id', '=', 'al.attribute_id')
-                            ->where('al.lang', $lang);
-                    })->select('attributes.title', 'attributes.id', 'al.title')
-                    ->orderBy('attributes.created_at', 'ASC')->get();
-
+                $valueIds = [];
+                foreach ($attributes as $attribute) {
+                    foreach (($attribute->values ?? []) as $value) {
+                        $valueIds[] = $value->id;
+                    }
+                }
+                $valueTitles = $valueIds
+                    ? DB::table('attribute_value_langs')->where('lang', $lang)->whereIn('attribute_value_id', $valueIds)->pluck('title', 'attribute_value_id')
+                    : collect();
+                foreach ($res['attributes'] as $index => $attribute) {
+                    $values = [];
+                    foreach (($attributes[$index]->values ?? []) as $value) {
+                        $translated = trim((string) ($valueTitles[$value->id] ?? ''));
+                        $values[] = [
+                            'id' => $value->id,
+                            'title' => $translated !== '' ? $translated : $value->title,
+                            'attribute_id' => $value->attribute_id,
+                        ];
+                    }
+                    $res['attributes'][$index]['values'] = $values;
+                }
             } else {
-                $res['brands'] = Brand::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['categories'] = Category::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['tax_rules'] = TaxRules::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['shipping_rules'] = ShippingRule::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['product_collections'] = ProductCollection::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['bundle_deals'] = BundleDeal::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['attributes'] = Attribute::with('values')
-                    ->orderBy('created_at', 'ASC')->get(['id', 'title']);
+                foreach ($res['attributes'] as $index => $attribute) {
+                    $res['attributes'][$index]['values'] = $attributes[$index]->values;
+                }
             }
 
             // Список продавцов/магазинов — только для админов (не vendor)
@@ -312,11 +336,33 @@ class ProductsController extends ControllerHelper
 
     }
 
+    private function dropdownTitles($rows, string $langTable, string $foreignKey, ?string $lang): array
+    {
+        $translated = collect();
+        if ($lang && $rows->isNotEmpty()) {
+            $translated = DB::table($langTable)
+                ->where('lang', $lang)
+                ->whereIn($foreignKey, $rows->pluck('id'))
+                ->pluck('title', $foreignKey);
+        }
+
+        return $rows->map(function ($row) use ($translated) {
+            $title = trim((string) ($translated[$row->id] ?? ''));
+            if ($title === '') {
+                $title = trim((string) $row->title);
+            }
+            return [
+                'id' => $row->id,
+                'title' => $title,
+            ];
+        })->values()->all();
+    }
+
 
     public function find(Request $request, $id)
     {
         try {
-            $lang = $request->header('language');
+            $lang = $this->resolveLanguage($request);
 
             if ($can = Utils::userCan($this->user, 'product.view')) {
                 return $can;
@@ -332,16 +378,8 @@ class ProductsController extends ControllerHelper
             $query = $query->with('flash_sale_product.flash_sale');
             $query = $query->with('product_collections');
 
-            if ($lang) {
-                $query = $query->leftJoin('product_langs as pl', function ($join) use ($lang) {
-                    $join->on('pl.product_id', '=', 'products.id');
-                    $join->where('pl.lang', $lang);
-                });
-                $query = $query->select('products.*', 'pl.title', 'pl.description',
-                    'pl.overview', 'pl.unit', 'pl.badge',
-                    'pl.meta_title', 'pl.meta_description', 'pl.meta_keywords');
-            }
-
+            // Never join lang columns into the same select as products.* —
+            // duplicate names (title, etc.) can wipe values depending on PDO.
             $data = $query->find($id);
 
             if ($this->isVendor && $isOwner = Utils::isDataOwner($this->user, $data)) {
@@ -352,6 +390,7 @@ class ProductsController extends ControllerHelper
                 return response()->json(Validation::noDataLang($lang));
             }
 
+            $data = $this->applyProductLangOverlay($data, $lang);
 
             $primaryProductCat = ProductCategory::where('primary', true)->where('product_id', $id)->first();
 
@@ -375,7 +414,36 @@ class ProductsController extends ControllerHelper
     {
         try {
 
-            $lang = $request->header('language');
+            $lang = $this->resolveLanguage($request);
+
+            // Fallback if route param name ever mismatches (legacy {product} routes).
+            if (!$id) {
+                $id = $request->route('product')
+                    ?? $request->route('id')
+                    ?? $request->input('id')
+                    ?: null;
+            }
+            if ($id === '' || $id === '0' || $id === 0) {
+                $id = null;
+            }
+
+            // Auto-fill SEO fields so empty meta does not block publish.
+            if (!trim((string) $request->input('meta_title', ''))) {
+                $request->merge(['meta_title' => (string) $request->input('title', '')]);
+            }
+            if (!trim((string) $request->input('meta_description', ''))) {
+                $fallback = trim(strip_tags((string) $request->input('overview', '')));
+                if ($fallback === '') {
+                    $fallback = trim(strip_tags((string) $request->input('description', '')));
+                }
+                if ($fallback === '') {
+                    $fallback = (string) $request->input('title', '');
+                }
+                $request->merge(['meta_description' => mb_substr($fallback, 0, 500)]);
+            }
+
+            // Cyrillic / empty slugs → Latin transliteration for clean URLs.
+            Utils::normalizeRequestSlug($request, 'product');
 
             $validate = Validation::productMain($request);
             if ($validate) {
@@ -383,6 +451,10 @@ class ProductsController extends ControllerHelper
             }
 
             $primaryCategory = $request->primary_category_id;
+            $langFields = [
+                'description', 'title', 'overview', 'unit', 'badge',
+                'meta_title', 'meta_description', 'meta_keywords',
+            ];
 
             $bySlug = Product::where('slug', $request['slug'])->first();
 
@@ -401,9 +473,7 @@ class ProductsController extends ControllerHelper
                         __('lang.slug_exists', [], $lang)));
                 }
 
-                $filtered = array_filter($request->all(), function ($element) {
-                    return !is_array($element);
-                });
+                $filtered = $this->scalarProductPayload($request->all());
                 unset($filtered['primary_category_id']);
 
                 // Vendor не может менять владельца товара
@@ -419,22 +489,11 @@ class ProductsController extends ControllerHelper
                 }
 
                 if ($lang) {
-                    [$langData, $mainData] = Utils::seperateLangData($filtered, [
-                        'description', 'title', 'overview', 'unit', 'badge', 'meta_title', 'meta_description', 'meta_keywords'
-                    ]);
-                    Product::where('id', $id)->update($mainData);
-                    $existingLang = ProductLang::where('product_id', $id)
-                        ->where('lang', $lang)->first();
-
-                    if (!$existingLang) {
-                        $langData['product_id'] = $id;
-                        $langData['lang'] = $lang;
-                        ProductLang::create($langData);
-
-                    } else {
-
-                        ProductLang::where('id', $existingLang->id)->update($langData);
-                    }
+                    [$langData, $mainData] = Utils::seperateLangData($filtered, $langFields);
+                    // Dual-write: keep main row filled so admin form reload never blanks out
+                    // when Language header is missing or PDO overwrites join columns.
+                    Product::where('id', $id)->update(array_merge($mainData, $langData));
+                    $this->syncProductLang($id, $lang, $langData);
                 } else {
                     Product::where('id', $id)->update($filtered);
                 }
@@ -471,20 +530,16 @@ class ProductsController extends ControllerHelper
                 }
                 $request['id'] = Utils::idGenerator(new Product);
 
+                $payload = $this->scalarProductPayload($request->all());
 
                 if ($lang) {
-                    [$langData, $mainData] = Utils::seperateLangData($request->all(), [
-                        'description', 'title', 'overview', 'unit', 'badge', 'meta_title', 'meta_description', 'meta_keywords'
-                    ]);
-                    $product = Product::create($mainData);
-
-                    $langData['product_id'] = $product->id;
-                    $langData['lang'] = $lang;
-                    ProductLang::create($langData);
+                    [$langData, $mainData] = Utils::seperateLangData($payload, $langFields);
+                    // Dual-write main + lang so response/find always have titles.
+                    $product = Product::create(array_merge($mainData, $langData));
                     $id = $product->id;
-
+                    $this->syncProductLang($id, $lang, $langData);
                 } else {
-                    $product = Product::create($request->all());
+                    $product = Product::create($payload);
                     $id = $product->id;
                 }
             }
@@ -536,22 +591,12 @@ class ProductsController extends ControllerHelper
             }
 
 
-            $productQuery = Product::with(['product_images.attributes'])
+            $product = Product::with(['product_images.attributes'])
                 ->with('product_categories')
-                ->with('product_collections');
+                ->with('product_collections')
+                ->find($id);
 
-            if ($lang) {
-                $productQuery = $productQuery->leftJoin('product_langs as pl', function ($join) use ($lang) {
-                    $join->on('pl.product_id', '=', 'products.id');
-                    $join->where('pl.lang', $lang);
-                });
-                $productQuery = $productQuery->select('products.*', 'pl.title', 'pl.description',
-                    'pl.overview', 'pl.unit', 'pl.badge',
-                    'pl.meta_title', 'pl.meta_description', 'pl.meta_keywords');
-            }
-
-            $product = $productQuery->find($id);
-
+            $product = $this->applyProductLangOverlay($product, $lang);
 
             $primaryProductCat = ProductCategory::where('primary', true)->where('product_id', $id)->first();
 
@@ -567,6 +612,121 @@ class ProductsController extends ControllerHelper
         } catch (\Exception $ex) {
             return response()->json(Validation::error($request->token, $ex->getMessage()));
         }
+    }
+
+    /**
+     * Admin SPA sometimes omits Language header for the default locale (langCode stays null).
+     * Fall back to the site default language so product_langs stay in sync.
+     */
+    private function resolveLanguage(Request $request): ?string
+    {
+        $lang = trim((string) ($request->header('language') ?? ''));
+        if ($lang !== '') {
+            return $lang;
+        }
+
+        try {
+            $default = \App\Models\Language::where('status', Config::get('constants.status.PUBLIC'))
+                ->where('default', 1)
+                ->value('code');
+            return $default ?: null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Persist product_langs without letting lang-table issues abort the main product save.
+     */
+    private function syncProductLang($productId, string $lang, array $langData): void
+    {
+        try {
+            $allowed = [
+                'description', 'title', 'overview', 'unit', 'badge',
+                'meta_title', 'meta_description', 'meta_keywords',
+            ];
+            $payload = array_intersect_key($langData, array_flip($allowed));
+            $payload['product_id'] = $productId;
+            $payload['lang'] = $lang;
+
+            $existingLang = ProductLang::where('product_id', $productId)
+                ->where('lang', $lang)
+                ->first();
+
+            if (!$existingLang) {
+                ProductLang::create($payload);
+            } else {
+                $existingLang->fill($payload);
+                $existingLang->save();
+            }
+        } catch (\Throwable $e) {
+            // Main products row already saved — do not fail publish for lang sync.
+            \Log::warning('product_langs sync failed: ' . $e->getMessage(), [
+                'product_id' => $productId,
+                'lang' => $lang,
+            ]);
+        }
+    }
+
+    /**
+     * Keep only scalar product fields and normalize empty numeric/status values.
+     */
+    private function scalarProductPayload(array $input): array
+    {
+        $filtered = array_filter($input, function ($element) {
+            return !is_array($element);
+        });
+
+        // Empty strings break float/int columns under strict SQL modes.
+        foreach (['offered', 'brand_id', 'bundle_deal_id', 'subcategory_id'] as $nullable) {
+            if (array_key_exists($nullable, $filtered) && $filtered[$nullable] === '') {
+                $filtered[$nullable] = null;
+            }
+        }
+
+        if (array_key_exists('status', $filtered) && $filtered['status'] !== '' && $filtered['status'] !== null) {
+            $filtered['status'] = (int) $filtered['status'];
+        }
+
+        foreach (['selling', 'purchased'] as $money) {
+            if (array_key_exists($money, $filtered) && $filtered[$money] !== '' && $filtered[$money] !== null) {
+                $filtered[$money] = (float) $filtered[$money];
+            }
+        }
+
+        unset($filtered['token'], $filtered['created_at'], $filtered['updated_at'], $filtered['flash_sale_product']);
+
+        // Drop emoji / 4-byte UTF-8 that utf8mb3 columns reject (SQLSTATE 1366).
+        return Utils::sanitizeProductTextFields($filtered);
+    }
+
+    /**
+     * Overlay translated fields from product_langs without SQL column collisions.
+     */
+    private function applyProductLangOverlay($product, ?string $lang)
+    {
+        if (!$product || !$lang) {
+            return $product;
+        }
+
+        $langRow = ProductLang::where('product_id', $product->id)
+            ->where('lang', $lang)
+            ->first();
+
+        if (!$langRow) {
+            return $product;
+        }
+
+        foreach ([
+            'title', 'description', 'overview', 'unit', 'badge',
+            'meta_title', 'meta_description', 'meta_keywords',
+        ] as $field) {
+            if (isset($langRow[$field]) && $langRow[$field] !== null && $langRow[$field] !== '') {
+                $product[$field] = $langRow[$field];
+            }
+        }
+
+        return $product;
     }
 
 
@@ -741,15 +901,19 @@ class ProductsController extends ControllerHelper
                 $product_image['admin_id'] = $request->user()->id;
                 $product_image['product_id'] = $productId;
 
-                ProductImage::create($product_image);
-                $images = ProductImage::where('product_id', $productId)->get();
+                $created = ProductImage::create($product_image);
+                $this->attachImageAttributeValue($created->id, $productId, $request);
+
+                $images = ProductImage::with('attributes')
+                    ->where('product_id', $productId)
+                    ->get();
 
                 return response()->json(new Response($request->token, $images));
             }
 
 
             if ($request->hasFile('images')) {
-                $images_arr = [];
+                $createdIds = [];
 
                 foreach ($request->images as $img) {
 
@@ -760,14 +924,15 @@ class ProductsController extends ControllerHelper
 
                     $image_info = FileHelper::uploadImage($img, 'product');
 
-                    $product_image['image'] = $image_info['name'];
-                    $product_image['admin_id'] = $request->user()->id;
-                    $product_image['product_id'] = $productId;
-
-                    array_push($images_arr, $product_image);
+                    $created = ProductImage::create([
+                        'image' => $image_info['name'],
+                        'admin_id' => $request->user()->id,
+                        'product_id' => $productId,
+                    ]);
+                    $createdIds[] = $created->id;
+                    $this->attachImageAttributeValue($created->id, $productId, $request);
                 }
 
-                ProductImage::insert($images_arr);
                 $images = ProductImage::with('attributes')
                     ->where('product_id', $productId)
                     ->get();
@@ -783,6 +948,24 @@ class ProductsController extends ControllerHelper
         } catch (\Exception $ex) {
             return response()->json(Validation::error($request->token, $ex->getMessage(), 'multiple_image'));
         }
+    }
+
+    /**
+     * Optionally tag newly uploaded gallery images with an attribute value
+     * (e.g. color) so multiple photos can share one variant.
+     */
+    private function attachImageAttributeValue($productImageId, $productId, Request $request): void
+    {
+        $avId = $request->input('attribute_value_id');
+        if ($avId === null || $avId === '' || (int) $avId <= 0) {
+            return;
+        }
+
+        ProductImageAttribute::firstOrCreate([
+            'product_image_id' => $productImageId,
+            'product_id' => $productId,
+            'attribute_value_id' => (int) $avId,
+        ]);
     }
 
     public function uploadVideo(Request $request, $id = null)

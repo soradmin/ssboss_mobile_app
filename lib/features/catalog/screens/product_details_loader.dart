@@ -12,11 +12,13 @@ import 'product_details_screen.dart';
 class ProductDetailsLoader extends ConsumerStatefulWidget {
   final int productId;
   final Product? initial;
+  final int? initialAttributeValueId;
 
   const ProductDetailsLoader({
     super.key,
     required this.productId,
     this.initial,
+    this.initialAttributeValueId,
   });
 
   @override
@@ -72,7 +74,10 @@ class _ProductDetailsLoaderState extends ConsumerState<ProductDetailsLoader> {
     ref.watch(localeControllerProvider);
 
     if (_product != null) {
-      return ProductDetailsScreen(p: _product!);
+      return ProductDetailsScreen(
+        p: _product!,
+        initialAttributeValueId: widget.initialAttributeValueId,
+      );
     }
 
     return Scaffold(

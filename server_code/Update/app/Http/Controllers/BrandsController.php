@@ -14,6 +14,7 @@ use App\Models\HomeSliderSourceBrand;
 use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 
 class BrandsController extends ControllerHelper
@@ -89,7 +90,10 @@ class BrandsController extends ControllerHelper
                     $query = $query->where('b.title', 'LIKE', "%{$request->q}%");
                 }
 
-                $query = $query->select('brands.id', 'b.title');
+                $query = $query->select(
+                    'brands.id',
+                    DB::raw('COALESCE(NULLIF(b.title, ""), brands.title) as title')
+                );
 
             } else {
                 if ($request->q) {
@@ -185,6 +189,9 @@ class BrandsController extends ControllerHelper
 
                 if ($lang) {
                     [$langData, $mainData] = Utils::seperateLangData($filtered, ['title']);
+                    if (!empty($langData['title'])) {
+                        $mainData['title'] = $langData['title'];
+                    }
                     Brand::where('id', $id)->update($mainData);
                     $existingLang = BrandLang::where('brand_id', $id)->where('lang', $lang)->first();
 
@@ -217,6 +224,9 @@ class BrandsController extends ControllerHelper
 
                 if ($lang) {
                     [$langData, $mainData] = Utils::seperateLangData($request->all(), ['title']);
+                    if (!empty($langData['title'])) {
+                        $mainData['title'] = $langData['title'];
+                    }
                     $brand = Brand::create($mainData);
 
                     $langData['brand_id'] = $brand->id;

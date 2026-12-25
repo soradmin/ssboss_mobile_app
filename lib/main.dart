@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -19,6 +20,7 @@ import 'features/notifications/services/notification_service.dart';
 import 'features/notifications/providers/notification_provider.dart';
 import 'features/app_update/app_update_checker.dart';
 import 'core/l10n/locale_controller.dart';
+import 'core/deep_links/deep_link_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -81,7 +83,14 @@ class _IShopAppState extends ConsumerState<IShopApp> {
     // Даём Dio interceptor доступ к сетевому состоянию
     WidgetsBinding.instance.addPostFrameCallback((_) {
       networkNotifierRef = ref.read(networkProvider.notifier);
+      unawaited(DeepLinkService.instance.start());
     });
+  }
+
+  @override
+  void dispose() {
+    unawaited(DeepLinkService.instance.dispose());
+    super.dispose();
   }
 
   @override

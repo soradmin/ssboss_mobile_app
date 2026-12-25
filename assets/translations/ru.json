@@ -165,7 +165,31 @@
     "show_less": "Показать меньше",
     "not_found": "Товар не найден",
     "select_please": "Пожалуйста, выберите {name}",
-    "variant": "вариант"
+    "variant": "вариант",
+    "arrives": "Будет доставлено : {date}",
+    "weekday": {
+      "mon": "Понедельник",
+      "tue": "Вторник",
+      "wed": "Среда",
+      "thu": "Четверг",
+      "fri": "Пятница",
+      "sat": "Суббота",
+      "sun": "Воскресенье"
+    },
+    "month": {
+      "jan": "Янв",
+      "feb": "Фев",
+      "mar": "Мар",
+      "apr": "Апр",
+      "may": "Май",
+      "jun": "Июн",
+      "jul": "Июл",
+      "aug": "Авг",
+      "sep": "Сен",
+      "oct": "Окт",
+      "nov": "Ноя",
+      "dec": "Дек"
+    }
   },
   "cart": {
     "title": "Корзина",
@@ -316,6 +340,15 @@
     "reorder": "Повторить заказ",
     "cancel_yes": "Да, отменить",
     "cancel_no": "Нет",
+    "cancel_reason": "Причина отмены",
+    "cancel_comment": "Комментарий (по желанию)",
+    "cancel_reason_required": "Выберите причину отмены",
+    "cancel_reason_changed_mind": "Передумал",
+    "cancel_reason_mistake": "Заказал по ошибке",
+    "cancel_reason_cheaper": "Нашёл дешевле",
+    "cancel_reason_delivery": "Слишком долгая доставка",
+    "cancel_reason_wrong_item": "Неверный товар / характеристики",
+    "cancel_reason_other": "Другая причина",
     "to_cart": "В корзину",
     "order_cancelled": "Заказ отменен",
     "added_to_cart": "В корзину добавлено товаров: {count}",

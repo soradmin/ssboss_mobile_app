@@ -41,7 +41,7 @@ class SubCategoriesController extends ControllerHelper
                     $join->on('scl.sub_category_id', '=', 'sub_categories.id');
                     $join->where('scl.lang', $lang);
                 });
-                $query = $query->select('sub_categories.*', 'scl.title', 'scl.meta_title', 'scl.meta_description');
+                $query = $query->select(array_merge(['sub_categories.*'], Utils::langFallbacks('sub_categories', ['title','meta_title','meta_description'], 'scl')));
 
                 $query = $query->with(['category' => function ($query) use ($lang) {
                     $query->leftJoin('category_langs as cl',
@@ -95,7 +95,7 @@ class SubCategoriesController extends ControllerHelper
                     $join->on('scl.sub_category_id', '=', 'sub_categories.id');
                     $join->where('scl.lang', $lang);
                 });
-                $query = $query->select('sub_categories.id', 'scl.title');
+                $query = $query->select(array_merge(['sub_categories.id'], Utils::langFallbacks('sub_categories', ['title'], 'scl')));
 
             } else {
                 $query = $query->select('sub_categories.id', 'sub_categories.title');
@@ -128,7 +128,7 @@ class SubCategoriesController extends ControllerHelper
                     $join->on('scl.sub_category_id', '=', 'sub_categories.id');
                     $join->where('scl.lang', $lang);
                 });
-                $query = $query->select('sub_categories.*', 'scl.title', 'scl.meta_title', 'scl.meta_description');
+                $query = $query->select(array_merge(['sub_categories.*'], Utils::langFallbacks('sub_categories', ['title','meta_title','meta_description'], 'scl')));
             }
             $subCategory = $query->find($id);
 
@@ -242,7 +242,7 @@ class SubCategoriesController extends ControllerHelper
                     $join->on('scl.sub_category_id', '=', 'sub_categories.id');
                     $join->where('scl.lang', $lang);
                 });
-                $query = $query->select('sub_categories.*', 'scl.title', 'scl.meta_title', 'scl.meta_description');
+                $query = $query->select(array_merge(['sub_categories.*'], Utils::langFallbacks('sub_categories', ['title','meta_title','meta_description'], 'scl')));
             }
 
             $subCategory = $query->find($id);
@@ -365,7 +365,7 @@ class SubCategoriesController extends ControllerHelper
                     $join->on('scl.sub_category_id', '=', 'sub_categories.id');
                     $join->where('scl.lang', $lang);
                 });
-                $query = $query->select('sub_categories.*', 'scl.title', 'scl.meta_title', 'scl.meta_description');
+                $query = $query->select(array_merge(['sub_categories.*'], Utils::langFallbacks('sub_categories', ['title','meta_title','meta_description'], 'scl')));
             }
             $subCategory = $query->find($id);
 

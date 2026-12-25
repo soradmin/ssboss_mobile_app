@@ -1174,7 +1174,7 @@ class UsersController extends ControllerHelper
                     $join->on('pcl.voucher_id', '=', 'vouchers.id');
                     $join->where('pcl.lang', $lang);
                 });
-                $query = $query->select('vouchers.*', 'pcl.title');
+                $query = $query->select(array_merge(['vouchers.*'], Utils::langFallbacks('vouchers', ['title'], 'pcl')));
 
 
                 if ($request->q) {

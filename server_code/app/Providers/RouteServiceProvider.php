@@ -59,12 +59,5 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip());
         });
-
-        // Limit email-related endpoints to prevent abuse (e.g. spam, enumeration).
-        RateLimiter::for('email', function (Request $request) {
-            return Limit::perMinute(5)->by($request->ip())->response(function () {
-                return response()->json(['message' => 'Too many requests. Please try again later.'], 429);
-            });
-        });
     }
 }

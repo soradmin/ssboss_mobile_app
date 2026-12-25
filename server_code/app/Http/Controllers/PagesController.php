@@ -37,9 +37,10 @@ class PagesController extends ControllerHelper
                     $join->on('cl.page_id', '=', 'pages.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('pages.id', 'pages.title', 'pages.slug',
-                    'pages.created_at', 'pages.page_from_component',
-                    'cl.title');
+                $query = $query->select(array_merge(
+                    ['pages.id', 'pages.slug', 'pages.created_at', 'pages.page_from_component'],
+                    Utils::langFallbacks('pages', ['title'])
+                ));
             }
 
             if ($this->isVendor) {
@@ -76,7 +77,10 @@ class PagesController extends ControllerHelper
                     $join->on('cl.page_id', '=', 'pages.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('pages.id', 'pages.title', 'cl.title');
+                $query = $query->select(array_merge(
+                    ['pages.id'],
+                    Utils::langFallbacks('pages', ['title'])
+                ));
             }
             $data = $query->orderBy('pages.created_at', 'ASC')->get();
 
@@ -195,8 +199,12 @@ class PagesController extends ControllerHelper
                     $join->on('cl.page_id', '=', 'pages.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('pages.*', 'cl.title',
-                    'cl.description', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select(array_merge(
+                    ['pages.*'],
+                    Utils::langFallbacks('pages', [
+                        'title', 'description', 'meta_title', 'meta_description', 'meta_keywords',
+                    ])
+                ));
             }
 
             $data = $query->find($id);
@@ -229,8 +237,12 @@ class PagesController extends ControllerHelper
                     $join->on('cl.page_id', '=', 'pages.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('pages.*', 'cl.title',
-                    'cl.description', 'cl.meta_title', 'cl.meta_description', 'cl.meta_keywords');
+                $query = $query->select(array_merge(
+                    ['pages.*'],
+                    Utils::langFallbacks('pages', [
+                        'title', 'description', 'meta_title', 'meta_description', 'meta_keywords',
+                    ])
+                ));
             }
 
             $page = $query->find($id);

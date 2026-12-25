@@ -92,9 +92,8 @@ class PushNotificationService
                     'token_preview' => substr($fcmToken, 0, 20) . '...'
                 ]);
                 
-                // Найти и удалить недействительный токен (таблица устройств + legacy)
+                // Найти пользователя с этим токеном и удалить токен
                 try {
-                    \App\Models\UserFcmToken::where('fcm_token', $fcmToken)->delete();
                     User::where('fcm_token', $fcmToken)->update(['fcm_token' => null]);
                     Log::info('PushNotificationService: Недействительный токен удален из базы данных');
                 } catch (\Exception $dbEx) {
@@ -124,21 +123,11 @@ class PushNotificationService
     {
         $user = $order->user;
 
-        if (!$user) {
-            Log::warning('PushNotificationService: Пропущена отправка статуса заказа - нет пользователя', [
+        if (!$user || !$user->fcm_token) {
+            Log::warning('PushNotificationService: Пропущена отправка статуса заказа - нет пользователя или токена', [
                 'order_id' => $order->id,
-            ]);
-            return false;
-        }
-
-        $tokens = method_exists($user, 'allFcmTokens')
-            ? $user->allFcmTokens()
-            : array_filter([(string) ($user->fcm_token ?? '')]);
-
-        if (empty($tokens)) {
-            Log::warning('PushNotificationService: Пропущена отправка статуса заказа - нет токенов', [
-                'order_id' => $order->id,
-                'user_id' => $user->id,
+                'user_id' => $user->id ?? null,
+                'has_token' => $user && $user->fcm_token ? true : false
             ]);
             return false;
         }
@@ -154,14 +143,7 @@ class PushNotificationService
             'type' => 'order_status',
         ];
 
-        $ok = false;
-        foreach ($tokens as $token) {
-            if ($this->sendToUser($token, $title, $body, $data)) {
-                $ok = true;
-            }
-        }
-
-        return $ok;
+        return $this->sendToUser($user->fcm_token, $title, $body, $data);
     }
 
     /**
@@ -175,42 +157,33 @@ class PushNotificationService
      */
     public function sendToAllUsers(string $title, string $body, array $data = [], ?int $limit = null): array
     {
-        $tokenQuery = \App\Models\UserFcmToken::query()
-            ->whereNotNull('fcm_token')
+        $query = User::whereNotNull('fcm_token')
             ->where('fcm_token', '!=', '');
 
         if ($limit) {
-            $tokenQuery->limit($limit);
+            $query->limit($limit);
         }
 
-        $deviceTokens = $tokenQuery->pluck('fcm_token')->all();
-
-        // Legacy users.fcm_token
-        $legacyQuery = User::whereNotNull('fcm_token')->where('fcm_token', '!=', '');
-        if ($limit) {
-            $legacyQuery->limit($limit);
-        }
-        $legacyTokens = $legacyQuery->pluck('fcm_token')->all();
-
-        $tokens = array_values(array_unique(array_filter(array_merge($deviceTokens, $legacyTokens))));
-        $total = count($tokens);
+        $users = $query->get(['id', 'fcm_token', 'email']);
+        $total = $users->count();
         $sent = 0;
         $failed = 0;
 
         Log::info('PushNotificationService: Начало массовой рассылки', [
-            'total_tokens' => $total,
+            'total_users' => $total,
             'title' => $title
         ]);
 
-        foreach ($tokens as $token) {
-            if ($this->sendToUser($token, $title, $body, $data)) {
+        foreach ($users as $user) {
+            if ($this->sendToUser($user->fcm_token, $title, $body, $data)) {
                 $sent++;
             } else {
                 $failed++;
             }
 
+            // Небольшая задержка, чтобы не перегружать Firebase
             if ($sent % 100 === 0) {
-                usleep(100000);
+                usleep(100000); // 0.1 секунды каждые 100 уведомлений
             }
         }
 
@@ -290,9 +263,11 @@ class PushNotificationService
         $map = [
             Config::get('constants.orderStatus.PENDING') => 'Ожидает обработки',
             Config::get('constants.orderStatus.CONFIRMED') => 'Подтверждён',
-            Config::get('constants.orderStatus.PICKED_UP') => 'Собран',
-            Config::get('constants.orderStatus.ON_THE_WAY') => 'В пути',
+            Config::get('constants.orderStatus.SHIPPED') => 'Отправлен',
             Config::get('constants.orderStatus.DELIVERED') => 'Доставлен',
+            Config::get('constants.orderStatus.CANCELLED') => 'Отменён',
+            Config::get('constants.orderStatus.REFUNDED') => 'Возвращён',
+            Config::get('constants.orderStatus.FAILED') => 'Неудачный',
         ];
 
         return $map[$statusId] ?? 'Обновлён';

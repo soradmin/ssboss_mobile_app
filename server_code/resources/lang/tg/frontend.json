@@ -134,10 +134,19 @@
         "filter": "Filter"
     },
     "orderCancelPopup": {
-        "cancelOrder": "Cancel order",
-        "title": "Title",
-        "titleSmall": "title",
-        "SendMessage": "Send message"
+        "cancelOrder": "Бекор кардани фармоиш",
+        "title": "Сабаби бекоркунӣ",
+        "titleSmall": "сабаби бекоркунӣ",
+        "comment": "Шарҳ (ихтиёрӣ)",
+        "SendMessage": "Бекор кардани фармоиш",
+        "reasons": {
+            "changed_mind": "Фикрамро иваз кардам",
+            "ordered_by_mistake": "Бо хато фармоиш додам",
+            "found_cheaper": "Арзонтар ёфтам",
+            "delivery_too_long": "Расондан хеле дер аст",
+            "wrong_item": "Мол / хусусият нодуруст",
+            "other": "Сабаби дигар"
+        }
     },
     "orderTabbing": {
         "cancelled": "Cancelled",

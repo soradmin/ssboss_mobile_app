@@ -1,0 +1,16 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "APPLE_TEAM_ID.com.ssboss.ssbossmp",
+        "paths": [
+          "/user/order/*",
+          "/order/*",
+          "/product/*",
+          "/*/product/*"
+        ]
+      }
+    ]
+  }
+}

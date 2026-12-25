@@ -1,0 +1,16 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "ST8GGYYN2F.com.ssboss.ssbossmp",
+        "paths": [
+          "/product/*",
+          "/*/product/*",
+          "/user/order/*",
+          "/order/*"
+        ]
+      }
+    ]
+  }
+}

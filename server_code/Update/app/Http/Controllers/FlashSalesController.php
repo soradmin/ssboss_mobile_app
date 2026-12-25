@@ -35,7 +35,7 @@ class FlashSalesController extends ControllerHelper
                     $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('flash_sales.*', 'cl.title');
+                $query = $query->select(array_merge(['flash_sales.*'], Utils::langFallbacks('flash_sales', ['title'])));
 
                 if ($request->q) {
                     $query = $query->where('cl.title', 'LIKE', "%{$request->q}%");
@@ -253,7 +253,7 @@ class FlashSalesController extends ControllerHelper
                     $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('flash_sales.*', 'cl.title');
+                $query = $query->select(array_merge(['flash_sales.*'], Utils::langFallbacks('flash_sales', ['title'])));
             }
 
             $data = $query->find($id);
@@ -326,7 +326,7 @@ class FlashSalesController extends ControllerHelper
                     $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('flash_sales.*', 'cl.title');
+                $query = $query->select(array_merge(['flash_sales.*'], Utils::langFallbacks('flash_sales', ['title'])));
 
 
             } else {

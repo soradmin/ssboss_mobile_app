@@ -37,7 +37,7 @@ class HeaderLinksController extends ControllerHelper
                     $join->on('cl.header_link_id', '=', 'header_links.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('header_links.*', 'cl.title');
+                $query = $query->select(array_merge(['header_links.*'], Utils::langFallbacks('header_links', ['title'])));
             }
 
             $headerLinks = $query->get();
@@ -256,7 +256,7 @@ class HeaderLinksController extends ControllerHelper
                     $join->on('cl.header_link_id', '=', 'header_links.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('header_links.*', 'cl.title');
+                $query = $query->select(array_merge(['header_links.*'], Utils::langFallbacks('header_links', ['title'])));
             }
 
 

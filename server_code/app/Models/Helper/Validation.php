@@ -33,7 +33,7 @@ class Validation
         $rules = [
             'order_id' => 'required',
             'title' => 'required',
-            'message' => 'required',
+            'message' => 'nullable|string',
         ];
 
         return self::validationMessage($request, $rules);

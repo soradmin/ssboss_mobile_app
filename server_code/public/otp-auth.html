@@ -189,7 +189,7 @@
         '© ' + new Date().getFullYear() + ' — Все права защищены SSBOSS Маркетплейс';
     document.title = 'SSBOSS — Вход';
     (function setGreeting() {
-        var h = (new Date().getUTCHours() + 5) % 24;
+        var h = new Date().getHours();
         var text = 'Доброй ночи';
         if (h >= 5 && h < 12) text = 'Доброе утро';
         else if (h >= 12 && h < 17) text = 'Добрый день';

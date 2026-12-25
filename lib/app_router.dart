@@ -117,7 +117,13 @@ final appRouter = GoRouter(
       builder: (context, state) {
         final id = int.tryParse(state.pathParameters['id'] ?? '') ?? 0;
         final extra = state.extra is Product ? state.extra as Product : null;
-        return ProductDetailsLoader(productId: id, initial: extra);
+        final avRaw = state.uri.queryParameters['av'];
+        final initialAv = avRaw != null ? int.tryParse(avRaw) : null;
+        return ProductDetailsLoader(
+          productId: id,
+          initial: extra,
+          initialAttributeValueId: initialAv ?? extra?.variantAttributeValueId,
+        );
       },
     ),
     GoRoute(path: '/shipping', builder: (_, __) => const ShippingScreen()),

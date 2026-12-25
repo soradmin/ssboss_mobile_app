@@ -163,48 +163,67 @@ class CancellationsController extends Controller
             $updated = Order::where('id', $request->order_id)->update(['cancelled' => true]);
 
             if ($updated) {
-
+                // ConvertEmptyStringsToNull делает "" → null, а колонка message NOT NULL.
+                $title = trim((string) ($request->title ?? ''));
+                $message = trim((string) ($request->message ?? ''));
 
                 $existingQuery = Cancellation::where('order_id', $request->order_id);
 
                 if ($request->user('user')) {
-
                     $existingQuery = $existingQuery->where('user_id', $request->user('user')->id);
-
                 } else if ($request->user_token) {
-
                     $existingQuery = $existingQuery->where('user_token', $request->user_token);
-
                 }
 
                 $existing = $existingQuery->first();
 
-                if (is_null($existing)) {
+                try {
+                    if (is_null($existing)) {
+                        $payload = [
+                            'order_id' => $request->order_id,
+                            'title' => $title !== '' ? $title : 'Отмена заказа',
+                            'message' => $message,
+                        ];
 
-                    if ($request->user('user')) {
+                        if ($request->user('user')) {
+                            $payload['user_id'] = $request->user('user')->id;
+                        } else if ($request->user_token) {
+                            $payload['user_token'] = $request->user_token;
+                        }
 
-                        $request['user_id'] = $request->user('user')->id;
-
-                    } else if ($request->user_token) {
-
-                        $request['user_token'] = $request->user_token;
+                        Cancellation::create($payload);
+                    } else {
+                        Cancellation::where('id', $existing->id)->update([
+                            'title' => $title !== '' ? $title : ($existing->title ?: 'Отмена заказа'),
+                            'message' => $message,
+                        ]);
                     }
-
-                    Cancellation::create($request->all());
-                } else {
-                    Cancellation::where('id', $existing->id)->update([
-                        'title' => $request->title,
-                        'message' => $request->message,
-                    ]);
+                } catch (\Throwable $cancelEx) {
+                    // Заказ уже отменён — не откатываем из‑за записи причины.
                 }
 
-                $data = ReviewImage::leftJoin('rating_reviews', 'review_images.rating_review_id', '=', 'rating_reviews.id')
-                    ->where('rating_reviews.order_id', $request->order_id);
+                try {
+                    $data = ReviewImage::leftJoin('rating_reviews', 'review_images.rating_review_id', '=', 'rating_reviews.id')
+                        ->where('rating_reviews.order_id', $request->order_id);
+                    $data->delete();
+                    RatingReview::where('order_id', $request->order_id)->delete();
+                } catch (\Throwable $reviewEx) {
+                    // ignore
+                }
 
-                $data->delete();
-
-                RatingReview::where('order_id', $request->order_id)->delete();
-
+                try {
+                    $reason = $title;
+                    if ($message !== '') {
+                        $reason = $reason !== '' ? "{$reason}. {$message}" : $message;
+                    }
+                    $freshOrder = Order::with(['user', 'address', 'guest_user'])->find($request->order_id);
+                    if ($freshOrder) {
+                        app(\App\Services\OrderSmsService::class)
+                            ->notifyOrderCancelled($freshOrder, $reason !== '' ? $reason : null);
+                    }
+                } catch (\Throwable $smsEx) {
+                    // SMS не должен ломать отмену заказа.
+                }
             }
 
             return Validation::success(

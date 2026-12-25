@@ -32,7 +32,12 @@ import 'package:share_plus/share_plus.dart';
 
 class ProductDetailsScreen extends ConsumerStatefulWidget {
   final Product p;
-  const ProductDetailsScreen({super.key, required this.p});
+  final int? initialAttributeValueId;
+  const ProductDetailsScreen({
+    super.key,
+    required this.p,
+    this.initialAttributeValueId,
+  });
 
   @override
   ConsumerState<ProductDetailsScreen> createState() => _ProductDetailsScreenState();
@@ -42,6 +47,9 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   late cs.CarouselSliderController _carouselController;
   int _current = 0;
   final List<ChewieController?> _chewieControllers = [];
+  /// Full gallery from API (all variants).
+  late List<ProductImage> _allImages;
+  /// Filtered gallery for the selected visual variant.
   late List<ProductImage> _images;
   late List<ProductVideo> _videos;
   Product? _currentProduct; // Локальная переменная для обновленного товара
@@ -63,10 +71,13 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   @override
   void initState() {
     _carouselController = cs.CarouselSliderController();
-    _images = _seedImages(widget.p);
+    _allImages = _seedImages(widget.p);
+    _images = List<ProductImage>.from(_allImages);
     _videos = List<ProductVideo>.from(widget.p.videos);
     _chewieControllers.addAll(List.generate(_videos.length, (_) => null));
+    _applyInitialVariantSelection(widget.p);
     _applyDefaultAttributeSelections(widget.p);
+    _rebuildFilteredGallery(animate: false);
     unawaited(_loadDetails());
     unawaited(_loadStoreFollowStatus(widget.p));
     unawaited(UserPreferenceService.instance.recordView(widget.p));
@@ -82,6 +93,64 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
       return [ProductImage(image: p.image, thumb: p.image)];
     }
     return const [];
+  }
+
+  void _applyInitialVariantSelection(Product product) {
+    final av = widget.initialAttributeValueId ?? product.variantAttributeValueId;
+    if (av == null || av <= 0) return;
+    for (final attr in product.attributes) {
+      for (final v in attr.values) {
+        if (v.attributeValueId == av) {
+          _selectedAttributes[attr.id] = av;
+          return;
+        }
+      }
+    }
+  }
+
+  ProductAttribute? _visualAttribute(Product product) =>
+      Product.visualAttributeOf(product.attributes);
+
+  String? _thumbForAttributeValue(int attributeValueId) {
+    for (final img in _allImages) {
+      if (img.attributeValueIds.contains(attributeValueId)) {
+        final t = img.thumb.isNotEmpty ? img.thumb : img.image;
+        if (t.isNotEmpty) return t;
+      }
+    }
+    return null;
+  }
+
+  void _rebuildFilteredGallery({bool animate = true}) {
+    final product = _currentProduct ?? widget.p;
+    final visual = _visualAttribute(product);
+    List<ProductImage> next;
+    if (visual == null) {
+      next = List<ProductImage>.from(_allImages);
+    } else {
+      final selectedAv = _selectedAttributes[visual.id];
+      if (selectedAv == null || selectedAv <= 0) {
+        next = List<ProductImage>.from(_allImages);
+      } else {
+        final matched = _allImages
+            .where((img) => img.attributeValueIds.contains(selectedAv))
+            .toList();
+        next = matched.isNotEmpty
+            ? matched
+            : List<ProductImage>.from(_allImages);
+      }
+    }
+
+    _images = next;
+    _current = 0;
+    if (animate && _images.isNotEmpty && (_images.length + _videos.length) > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _carouselController.jumpToPage(0);
+        } catch (_) {}
+      });
+    }
   }
 
   @override
@@ -230,12 +299,30 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   Future<void> _shareProduct() async {
     try {
       final product = _currentProduct ?? widget.p;
-      final productUrl = 'https://ssboss.shop/product/${product.id}';
-      final shareText = '${product.name}\n${product.price.toStringAsFixed(2)} с.\n\n$productUrl';
-      
+      final visual = _visualAttribute(product);
+      final av = visual != null ? _selectedAttributes[visual.id] : null;
+      final productUrl = (av != null && av > 0)
+          ? 'https://ssboss.shop/product/${product.id}?av=$av'
+          : 'https://ssboss.shop/product/${product.id}';
+      final shareText =
+          '${product.name}\n${product.price.toStringAsFixed(2)} с.\n\n$productUrl';
+
+      // iOS требует ненулевой sharePositionOrigin (иначе PlatformException).
+      final size = MediaQuery.sizeOf(context);
+      final pad = MediaQuery.paddingOf(context);
+      final box = context.findRenderObject() as RenderBox?;
+      final Rect origin;
+      if (box != null && box.hasSize && box.size.width > 0 && box.size.height > 0) {
+        origin = box.localToGlobal(Offset.zero) & box.size;
+      } else {
+        // Кнопка «поделиться» сверху справа.
+        origin = Rect.fromLTWH(size.width - 60, pad.top + 8, 44, 44);
+      }
+
       await Share.share(
         shareText,
         subject: product.name,
+        sharePositionOrigin: origin,
       );
     } catch (e) {
       if (mounted) {
@@ -258,9 +345,8 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
     if (res is Ok<Product>) {
       final full = res.value;
       setState(() {
-        // Мягко обновляем галерею: не мигаем, если первое фото то же.
         if (full.images.isNotEmpty) {
-          _images = full.images;
+          _allImages = List<ProductImage>.from(full.images);
         }
         _videos = full.videos;
         _chewieControllers
@@ -287,8 +373,12 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
           descriptionImages: full.descriptionImages.isNotEmpty
               ? full.descriptionImages
               : widget.p.descriptionImages,
+          variantAttributeValueId: widget.p.variantAttributeValueId,
+          listingKey: widget.p.listingKey,
         );
+        _applyInitialVariantSelection(_currentProduct!);
         _applyDefaultAttributeSelections(_currentProduct!);
+        _rebuildFilteredGallery(animate: false);
       });
       unawaited(_loadStoreFollowStatus(_currentProduct!));
     }
@@ -368,67 +458,20 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   }
 
   // Функция для создания ChewieController
-  /// Как на вебе: ищем фото с максимальным совпадением выбранных attribute_value_id.
-  int? _findBestMatchingImageIndex(List<int> selectedValueIds) {
-    if (selectedValueIds.isEmpty || _images.isEmpty) return null;
-
-    int? bestIndex;
-    var bestScore = -1;
-    for (var i = 0; i < _images.length; i++) {
-      final linkedIds = _images[i].attributeValueIds;
-      if (linkedIds.isEmpty) continue;
-
-      var score = 0;
-      for (final id in selectedValueIds) {
-        if (linkedIds.contains(id)) score++;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestIndex = i;
-      }
-    }
-    return bestIndex;
-  }
-
-  void _switchToVariantImage() {
-    final selectedIds = _selectedAttributes.values.where((id) => id > 0).toList();
-    final imageIndex = _findBestMatchingImageIndex(selectedIds);
-    if (imageIndex == null || imageIndex < 0 || imageIndex >= _images.length) {
-      return;
-    }
-
-    setState(() => _current = imageIndex);
-    if (_images.length + _videos.length > 1) {
-      _carouselController.animateToPage(
-        imageIndex,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    }
-  }
-
   void _onAttributeValueSelected(int attributeId, int attributeValueId) {
     setState(() {
       _selectedAttributes[attributeId] = attributeValueId;
+      _rebuildFilteredGallery(animate: true);
     });
-    _switchToVariantImage();
   }
 
   void _applyDefaultAttributeSelections(Product product) {
     if (product.attributes.isEmpty) return;
 
-    var changed = false;
     for (final attr in product.attributes) {
       if (_selectedAttributes.containsKey(attr.id)) continue;
       if (attr.values.isEmpty) continue;
       _selectedAttributes[attr.id] = attr.values.first.attributeValueId;
-      changed = true;
-    }
-
-    if (changed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _switchToVariantImage();
-      });
     }
   }
 
@@ -889,6 +932,16 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                 ),
               ),
 
+              if (product.shippingDayNeeded != null) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  child: Text(
+                    _deliveryEtaLabel(context, product.shippingDayNeeded!),
+                    style: ProductDetailMono.body(ProductDetailMono.brand),
+                  ),
+                ),
+              ],
+
               // —— Variant selector ——
               if (product.attributes.isNotEmpty) ...[
                 const SizedBox(height: 28),
@@ -897,6 +950,119 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                   final attrLabel = attr.title.trim().isNotEmpty
                       ? attr.title.trim()
                       : context.tr('product.variant');
+                  final visual = _visualAttribute(product);
+                  final isVisualAttr = visual != null && visual.id == attr.id;
+                  String? selectedTitle;
+                  for (final v in attr.values) {
+                    if (v.attributeValueId == selectedValueId &&
+                        v.title.trim().isNotEmpty) {
+                      selectedTitle = v.title.trim();
+                      break;
+                    }
+                  }
+
+                  if (isVisualAttr) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Row(
+                            children: [
+                              Text(
+                                attrLabel.toUpperCase(),
+                                style: ProductDetailMono.tag(),
+                              ),
+                              if (selectedTitle != null) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  selectedTitle,
+                                  style: ProductDetailMono.body(
+                                    ProductDetailMono.onyx,
+                                  ).copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 88,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            itemCount: attr.values.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(width: 10),
+                            itemBuilder: (context, index) {
+                              final v = attr.values[index];
+                              final isSelected =
+                                  selectedValueId == v.attributeValueId;
+                              final thumb = _thumbForAttributeValue(
+                                v.attributeValueId,
+                              );
+                              final thumbUrl = thumb == null || thumb.isEmpty
+                                  ? ''
+                                  : (thumb.startsWith('http')
+                                      ? thumb
+                                      : AppConfig.imageUrl(thumb));
+                              return HapticScale(
+                                onTap: () => _onAttributeValueSelected(
+                                  attr.id,
+                                  v.attributeValueId,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  curve: ProductDetailMono.curve,
+                                  width: 64,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? ProductDetailMono.brand
+                                          : ProductDetailMono.platinum,
+                                      width: isSelected ? 2.5 : 1,
+                                    ),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: AspectRatio(
+                                      aspectRatio: 3 / 4,
+                                      child: thumbUrl.isEmpty
+                                          ? ColoredBox(
+                                              color: ProductDetailMono.ghost,
+                                              child: Center(
+                                                child: Text(
+                                                  v.title.isNotEmpty
+                                                      ? v.title
+                                                          .substring(0, 1)
+                                                          .toUpperCase()
+                                                      : '?',
+                                                  style: ProductDetailMono.body(
+                                                    ProductDetailMono.onyx,
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                          : CachedNetworkImage(
+                                              imageUrl: thumbUrl,
+                                              fit: BoxFit.cover,
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                    );
+                  }
+
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -923,7 +1089,6 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                                 : '${index + 1}';
                             final isSelected =
                                 selectedValueId == v.attributeValueId;
-                            // «Варианты / 1» → в тексте только «вариант», цифра уже в кружке
                             final isNumericValue =
                                 RegExp(r'^\d+$').hasMatch(valueLabel);
                             final isVariantAttr = RegExp(
@@ -1199,6 +1364,30 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
     );
   }
 
+
+  /// Same ETA format as the storefront: weekday + short month + day.
+  String _deliveryEtaLabel(BuildContext context, int dayNeeded) {
+    final eta = DateTime.now().add(Duration(days: dayNeeded));
+    const weekKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const monthKeys = [
+      'jan',
+      'feb',
+      'mar',
+      'apr',
+      'may',
+      'jun',
+      'jul',
+      'aug',
+      'sep',
+      'oct',
+      'nov',
+      'dec',
+    ];
+    final dayName = context.tr('product.weekday.${weekKeys[eta.weekday - 1]}');
+    final monName = context.tr('product.month.${monthKeys[eta.month - 1]}');
+    final dateText = '$dayName, $monName ${eta.day}';
+    return context.tr('product.arrives', namedArgs: {'date': dateText});
+  }
 
   String _plainText(String? raw) {
     if (raw == null || raw.trim().isEmpty) return '';

@@ -165,7 +165,31 @@
     "show_less": "Камтар нишон додан",
     "not_found": "Мол ёфт нашуд",
     "select_please": "Лутфан {name}-ро интихоб кунед",
-    "variant": "вариант"
+    "variant": "вариант",
+    "arrives": "Расонда мешавад : {date}",
+    "weekday": {
+      "mon": "Душанбе",
+      "tue": "Сешанбе",
+      "wed": "Чоршанбе",
+      "thu": "Панҷшанбе",
+      "fri": "Ҷумъа",
+      "sat": "Шанбе",
+      "sun": "Якшанбе"
+    },
+    "month": {
+      "jan": "Янв",
+      "feb": "Фев",
+      "mar": "Мар",
+      "apr": "Апр",
+      "may": "Май",
+      "jun": "Июн",
+      "jul": "Июл",
+      "aug": "Авг",
+      "sep": "Сен",
+      "oct": "Окт",
+      "nov": "Ноя",
+      "dec": "Дек"
+    }
   },
   "cart": {
     "title": "Сабад",
@@ -316,6 +340,15 @@
     "reorder": "Такрори фармоиш",
     "cancel_yes": "Ҳа, бекор кунед",
     "cancel_no": "Не",
+    "cancel_reason": "Сабаби бекоркунӣ",
+    "cancel_comment": "Шарҳ (ихтиёрӣ)",
+    "cancel_reason_required": "Сабаби бекоркуниро интихоб кунед",
+    "cancel_reason_changed_mind": "Фикрамро иваз кардам",
+    "cancel_reason_mistake": "Бо хато фармоиш додам",
+    "cancel_reason_cheaper": "Арзонтар ёфтам",
+    "cancel_reason_delivery": "Расондан хеле дер аст",
+    "cancel_reason_wrong_item": "Мол / хусусият нодуруст",
+    "cancel_reason_other": "Сабаби дигар",
     "to_cart": "Ба сабад",
     "order_cancelled": "Фармоиш бекор шуд",
     "added_to_cart": "Ба сабад илова шуд: {count}",

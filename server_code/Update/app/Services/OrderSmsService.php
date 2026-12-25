@@ -12,27 +12,22 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * SMS-уведомления по заказам через OsonSMS:
- * - покупателю и продавцу при оформлении;
- * - операторам маркетплейса (настройки + доп. номера);
+ * - покупателю, продавцу и операторам при оформлении;
+ * - покупателю и продавцу при отмене;
  * - покупателю при смене статуса в админке.
  */
 class OrderSmsService
 {
-    /**
-     * Доп. номера операторов SSBOSS Marketplace (всегда при новом заказе).
-     * Формат: 992XXXXXXXXX без «+».
-     */
     private const EXTRA_OPS_PHONES = [
         '992884189999',
     ];
+
+    private const SITE = 'https://ssboss.shop';
 
     public function __construct(private readonly OsonSmsService $sms)
     {
     }
 
-    /**
-     * После успешного оформления заказа.
-     */
     public function notifyOrderPlaced(Order $order): void
     {
         try {
@@ -49,7 +44,6 @@ class OrderSmsService
                 return;
             }
 
-            // Не слать повторно, если уже отправили (action + sendOrderEmail).
             $lockKey = 'order_sms_placed_' . $order->id;
             if (!Cache::add($lockKey, 1, now()->addDay())) {
                 Log::info('OrderSmsService.notifyOrderPlaced: уже отправлено', [
@@ -61,15 +55,21 @@ class OrderSmsService
             $currency = $this->currencyLabel();
             $total = $this->formatAmount((float) ($order->total_amount ?? $this->sumLines($lines)));
             $tracking = (string) $order->order;
-            $customerName = $this->customerName($order);
-            $customerPhoneDisplay = $this->customerPhoneDisplay($order);
-            $buyerPart = $this->buyerPart($customerName, $customerPhoneDisplay);
+            $buyerPart = $this->buyerPart(
+                $this->customerName($order),
+                $this->customerPhoneDisplay($order)
+            );
+            $itemsText = $this->formatItems($lines);
+            $delivery = $this->deliveryLabel($lines);
+            $payment = $this->paymentLabel($order);
+            $buyerLink = $this->buyerOrderUrl((int) $order->id);
+            $adminLink = $this->adminOrderUrl((int) $order->id);
 
-            // Покупатель
             $buyerPhone = $this->resolveCustomerPhone($order);
             if ($buyerPhone) {
                 $msg = "SSBOSS: заказ #{$tracking} на {$total} {$currency} принят. "
-                    . "Клиент: {$buyerPart}. Статус: ожидает обработки.";
+                    . "Товары: {$itemsText}. Доставка: {$delivery}. Оплата: {$payment}. "
+                    . "Открыть: {$buyerLink}";
                 $this->safeSend($buyerPhone, $this->clip($msg, 500), 'order_placed_customer', $order->id);
             } else {
                 Log::warning('OrderSmsService: нет телефона покупателя', [
@@ -77,15 +77,14 @@ class OrderSmsService
                 ]);
             }
 
-            // Операторы маркетплейса (телефон организации + доп. номера)
             $opsPhones = $this->opsPhones();
             $opsMsg = "SSBOSS: новый заказ #{$tracking}. Клиент: {$buyerPart}. "
-                . "Сумма: {$total} {$currency}. Статус: ожидает обработки.";
+                . "Товары: {$itemsText}. Доставка: {$delivery}. Оплата: {$payment}. "
+                . "Сумма: {$total} {$currency}. {$adminLink}";
             foreach ($opsPhones as $opsPhone) {
                 $this->safeSend($opsPhone, $this->clip($opsMsg, 500), 'order_placed_ops', $order->id);
             }
 
-            // Продавцы (по admin_id товаров)
             $byAdmin = [];
             foreach ($lines as $line) {
                 $adminId = (int) ($line->product_with_admin->admin_id ?? 0);
@@ -105,16 +104,15 @@ class OrderSmsService
                     continue;
                 }
 
-                // Не дублировать SMS, если номер продавца уже в списке операторов
                 if (in_array($sellerPhone, $opsPhones, true)) {
                     continue;
                 }
 
-                $itemsText = $this->formatItems($adminLines);
+                $sellerItems = $this->formatItems($adminLines);
                 $sellerTotal = $this->formatAmount($this->sumLines(collect($adminLines)));
-
                 $msg = "SSBOSS: новый заказ #{$tracking}. Клиент: {$buyerPart}. "
-                    . "Товары: {$itemsText}. Сумма: {$sellerTotal} {$currency}.";
+                    . "Товары: {$sellerItems}. Доставка: {$delivery}. Оплата: {$payment}. "
+                    . "Сумма: {$sellerTotal} {$currency}. {$adminLink}";
                 $this->safeSend($sellerPhone, $this->clip($msg, 500), 'order_placed_seller', $order->id);
             }
         } catch (\Throwable $e) {
@@ -126,8 +124,77 @@ class OrderSmsService
     }
 
     /**
-     * При смене статуса заказа в админке — SMS покупателю.
+     * После отмены заказа покупателем — SMS покупателю и продавцам/операторам.
      */
+    public function notifyOrderCancelled(Order $order, ?string $reason = null): void
+    {
+        try {
+            $order->loadMissing(['user', 'address', 'guest_user']);
+
+            $lines = OrderedProduct::with(['product_with_admin.admin'])
+                ->where('order_id', $order->id)
+                ->get();
+
+            $lockKey = 'order_sms_cancelled_' . $order->id;
+            if (!Cache::add($lockKey, 1, now()->addDay())) {
+                Log::info('OrderSmsService.notifyOrderCancelled: уже отправлено', [
+                    'order_id' => $order->id,
+                ]);
+                return;
+            }
+
+            $tracking = (string) $order->order;
+            $buyerPart = $this->buyerPart(
+                $this->customerName($order),
+                $this->customerPhoneDisplay($order)
+            );
+            $reasonText = trim((string) $reason);
+            $reasonPart = $reasonText !== '' ? " Причина: {$reasonText}." : '';
+            $buyerLink = $this->buyerOrderUrl((int) $order->id);
+            $adminLink = $this->adminOrderUrl((int) $order->id);
+
+            $buyerPhone = $this->resolveCustomerPhone($order);
+            if ($buyerPhone) {
+                $msg = "SSBOSS: заказ #{$tracking} отменён.{$reasonPart} Подробнее: {$buyerLink}";
+                $this->safeSend($buyerPhone, $this->clip($msg, 500), 'order_cancelled_customer', $order->id);
+            }
+
+            $opsPhones = $this->opsPhones();
+            $opsMsg = "SSBOSS: заказ #{$tracking} отменён. Клиент: {$buyerPart}.{$reasonPart} {$adminLink}";
+            foreach ($opsPhones as $opsPhone) {
+                $this->safeSend($opsPhone, $this->clip($opsMsg, 500), 'order_cancelled_ops', $order->id);
+            }
+
+            if ($lines->isEmpty()) {
+                return;
+            }
+
+            $byAdmin = [];
+            foreach ($lines as $line) {
+                $adminId = (int) ($line->product_with_admin->admin_id ?? 0);
+                if ($adminId <= 0) {
+                    continue;
+                }
+                $byAdmin[$adminId][] = $line;
+            }
+
+            foreach ($byAdmin as $adminId => $adminLines) {
+                $sellerPhone = $this->resolveSellerPhone((int) $adminId);
+                if (!$sellerPhone || in_array($sellerPhone, $opsPhones, true)) {
+                    continue;
+                }
+
+                $msg = "SSBOSS: заказ #{$tracking} отменён клиентом. Клиент: {$buyerPart}.{$reasonPart} {$adminLink}";
+                $this->safeSend($sellerPhone, $this->clip($msg, 500), 'order_cancelled_seller', $order->id);
+            }
+        } catch (\Throwable $e) {
+            Log::error('OrderSmsService.notifyOrderCancelled failed', [
+                'order_id' => $order->id ?? null,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
     public function notifyOrderStatusChanged(Order $order, int $statusId): void
     {
         try {
@@ -143,11 +210,8 @@ class OrderSmsService
 
             $statusText = $this->statusLabel($statusId);
             $tracking = (string) $order->order;
-            $buyerPart = $this->buyerPart(
-                $this->customerName($order),
-                $this->customerPhoneDisplay($order)
-            );
-            $msg = "SSBOSS: заказ #{$tracking} — статус: {$statusText}. Клиент: {$buyerPart}.";
+            $buyerLink = $this->buyerOrderUrl((int) $order->id);
+            $msg = "SSBOSS: заказ #{$tracking} — статус: {$statusText}. {$buyerLink}";
 
             $this->safeSend($phone, $this->clip($msg, 500), 'order_status_customer', $order->id);
         } catch (\Throwable $e) {
@@ -175,9 +239,6 @@ class OrderSmsService
         return null;
     }
 
-    /**
-     * Телефон продавца: WhatsApp-номер магазина (stores.whatsapp_number).
-     */
     public function resolveSellerPhone(int $adminId): ?string
     {
         $storePhone = Store::where('admin_id', $adminId)->value('whatsapp_number');
@@ -186,16 +247,10 @@ class OrderSmsService
             return $normalized;
         }
 
-        // Запасной вариант — телефон сайта из настроек (для товаров супер-админа).
         $sitePhone = Setting::query()->value('phone');
         return OsonSmsService::normalizePhone($sitePhone ? (string) $sitePhone : null);
     }
 
-    /**
-     * Номера операторов: телефон организации + EXTRA_OPS_PHONES (уникальные).
-     *
-     * @return list<string>
-     */
     public function opsPhones(): array
     {
         $phones = [];
@@ -227,6 +282,42 @@ class OrderSmsService
         ];
 
         return $map[$statusId] ?? 'Обновлён';
+    }
+
+    private function deliveryLabel($lines): string
+    {
+        $pickup = (int) Config::get('constants.shippingTypeIn.PICKUP');
+        foreach ($lines as $line) {
+            if ((int) ($line->shipping_type ?? 0) === $pickup) {
+                return 'ПВЗ (пункт выдачи)';
+            }
+        }
+        return 'Доставка по адресу';
+    }
+
+    private function paymentLabel(Order $order): string
+    {
+        $paid = (int) ($order->payment_done ?? 0) === (int) Config::get('constants.status.PUBLIC');
+        if ($paid) {
+            return 'Оплачен';
+        }
+
+        $cod = (int) Config::get('constants.paymentMethod.CASH_ON_DELIVERY');
+        if ((int) ($order->order_method ?? 0) === $cod) {
+            return 'Неоплачен (при получении)';
+        }
+
+        return 'Неоплачен';
+    }
+
+    private function adminOrderUrl(int $orderId): string
+    {
+        return self::SITE . '/admin/orders/' . $orderId;
+    }
+
+    private function buyerOrderUrl(int $orderId): string
+    {
+        return self::SITE . '/user/order/' . $orderId;
     }
 
     private function buyerPart(string $name, string $phoneDisplay): string

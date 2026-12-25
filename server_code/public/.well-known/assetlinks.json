@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.ssboss.ssbossmp",
+      "sha256_cert_fingerprints": [
+        "F6:68:41:19:BC:D0:F4:A7:D6:61:CB:50:91:3E:85:3D:50:F6:7F:DE:35:F4:2D:D1:EA:06:4E:67:90:74:37:D2"
+      ]
+    }
+  }
+]

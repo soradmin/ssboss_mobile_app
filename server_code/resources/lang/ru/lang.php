@@ -149,7 +149,7 @@ return [
     'no_account' => 'No withdrawal account found.',
     'pending_request' => 'You already have a pending withdrawal request.',
     'insufficient_balance' => 'Insufficient balance.',
-    'inventory_used' => 'You can not add a new combination. Old inventory was used in an order.',
+    'inventory_used' => 'Нельзя удалить комбинацию: она есть в активном заказе. Отмените заказ или оставьте эту комбинацию.',
     'product_already' => ':product already used in another flash sale.',
     'private_product' => ':product is not public. Please uncheck from cart.',
     'out_stock_product' => ':product is out of stock. Please uncheck from cart.',

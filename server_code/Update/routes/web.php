@@ -2,6 +2,7 @@
 
 use App\Models\Helper\Response;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\CardImageController;
 use App\Http\Controllers\InstallController;
 use \Illuminate\Support\Facades\Artisan;
 
@@ -19,6 +20,7 @@ use \Illuminate\Support\Facades\Artisan;
 
 
 Route::group(['middleware' => 'web'], function () {
+    Route::get('uploads/card-{file}', [CardImageController::class, 'show'])->where('file', 'product-[A-Za-z0-9._-]+');
     Route::get('install', [InstallController::class, 'install']);
     Route::get('update', [InstallController::class, 'update']);
 

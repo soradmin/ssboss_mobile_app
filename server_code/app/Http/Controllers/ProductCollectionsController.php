@@ -37,7 +37,7 @@ class ProductCollectionsController extends ControllerHelper
                     $join->on('pcl.product_collection_id', '=', 'product_collections.id');
                     $join->where('pcl.lang', $lang);
                 });
-                $query = $query->select('product_collections.*', 'pcl.title');
+                $query = $query->select(array_merge(['product_collections.*'], Utils::langFallbacks('product_collections', ['title'], 'pcl')));
 
                 if ($request->q) {
                     $query = $query->where('pcl.title', 'LIKE', "%{$request->q}%");

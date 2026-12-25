@@ -135,9 +135,18 @@
     },
     "orderCancelPopup": {
         "cancelOrder": "Cancel order",
-        "title": "Title",
-        "titleSmall": "title",
-        "SendMessage": "Send message"
+        "title": "Cancellation reason",
+        "titleSmall": "cancellation reason",
+        "comment": "Comment (optional)",
+        "SendMessage": "Cancel order",
+        "reasons": {
+            "changed_mind": "Changed my mind",
+            "ordered_by_mistake": "Ordered by mistake",
+            "found_cheaper": "Found cheaper elsewhere",
+            "delivery_too_long": "Delivery takes too long",
+            "wrong_item": "Wrong item / options",
+            "other": "Other reason"
+        }
     },
     "orderTabbing": {
         "cancelled": "Cancelled",

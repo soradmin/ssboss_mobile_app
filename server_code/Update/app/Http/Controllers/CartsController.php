@@ -69,7 +69,7 @@ class CartsController extends ControllerHelper
                                 $join->on('pcl.bundle_deal_id', '=', 'bundle_deals.id');
                                 $join->where('pcl.lang', $lang);
                             })
-                                ->select('bundle_deals.*', 'pcl.title');
+                                ->select(array_merge(['bundle_deals.*'], Utils::langFallbacks('bundle_deals', ['title'], 'pcl')));
 
                         }])
                         ->select('products.id', 'products.bundle_deal_id', 'pl.title', 'products.slug',
@@ -124,6 +124,13 @@ class CartsController extends ControllerHelper
             $query = $query->select('id', 'product_id', 'user_id', 'inventory_id', 'quantity',
                     'selected', 'shipping_place_id', 'shipping_type');
             $data = $query->get();
+
+            foreach ($data as $cartItem) {
+                $shippingRule = optional($cartItem->flash_product)->shipping_rule;
+                if ($shippingRule) {
+                    $shippingRule->loadMissing(['shipping_places.shipping_rule']);
+                }
+            }
 
             return response()->json(new Response($request->token, $data));
 

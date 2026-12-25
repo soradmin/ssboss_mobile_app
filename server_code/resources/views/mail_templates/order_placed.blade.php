@@ -26,7 +26,7 @@
                         <p>{{__('lang.email', [], $lang)}}: {{ $order->guest_user->email }}</p>
                     @endif
 
-                    <p>{{__('lang.phone', [], $lang)}}: {{ $order->address->phone }}</p>
+                    <span style="text-decoration:none; pointer-events:none; cursor:default;">{{ $order->address->phone }}</span>
                 </div>
             </td>
             <td style="width: 50%;">{{ $order->order_method }}</td>

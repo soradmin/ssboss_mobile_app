@@ -188,14 +188,7 @@
     document.getElementById('copy').textContent =
         '© ' + new Date().getFullYear() + ' — Все права защищены SSBOSS Маркетплейс';
     document.title = 'SSBOSS — Вход';
-    (function setGreeting() {
-        var h = (new Date().getUTCHours() + 5) % 24;
-        var text = 'Доброй ночи';
-        if (h >= 5 && h < 12) text = 'Доброе утро';
-        else if (h >= 12 && h < 17) text = 'Добрый день';
-        else if (h >= 17 && h < 23) text = 'Добрый вечер';
-        title.textContent = text;
-    })();
+    title.textContent = 'Добро пожаловать в SSBOSS';
     subtitle.textContent = 'Введите номер телефона — мы отправим код в SMS. Новый аккаунт создаётся автоматически.';
 
     function showError(msg) {
@@ -262,15 +255,9 @@
             },
             body: JSON.stringify(body)
         });
-        var data = await res.json().catch(function () { return null; });
-        if (!data || typeof data !== 'object') {
-            throw new Error('Сервер не ответил. Проверьте адрес API.');
-        }
-        if (!res.ok || (data.status && data.status !== 200) || data.exception) {
+        var data = await res.json().catch(function () { return {}; });
+        if (data.status && data.status !== 200) {
             throw new Error(extractError(data));
-        }
-        if (!data.data && !data.token) {
-            throw new Error(extractError(data) || 'Не удалось отправить запрос');
         }
         return data;
     }
@@ -285,7 +272,7 @@
         phone992 = '992' + local;
         sendBtn.disabled = true;
         try {
-            var data = await api('/api/v1/user/otp/send', {
+            var data = await api('/user/otp/send', {
                 phone: phone992
             });
             if (data.data && data.data.phone) phone992 = data.data.phone;
@@ -310,7 +297,7 @@
         }
         verifyBtn.disabled = true;
         try {
-            var data = await api('/api/v1/user/otp/verify', {
+            var data = await api('/user/otp/verify', {
                 phone: phone992,
                 code: code
             });

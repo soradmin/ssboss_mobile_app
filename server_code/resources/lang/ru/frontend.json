@@ -135,9 +135,18 @@
     },
     "orderCancelPopup": {
         "cancelOrder": "Отменить заказ",
-        "title": "Заголовок",
-        "titleSmall": "заголовок",
-        "SendMessage": "Отправить сообщение"
+        "title": "Причина отмены",
+        "titleSmall": "причину отмены",
+        "comment": "Комментарий (по желанию)",
+        "SendMessage": "Отменить заказ",
+        "reasons": {
+            "changed_mind": "Передумал",
+            "ordered_by_mistake": "Заказал по ошибке",
+            "found_cheaper": "Нашёл дешевле",
+            "delivery_too_long": "Слишком долгая доставка",
+            "wrong_item": "Неверный товар / характеристики",
+            "other": "Другая причина"
+        }
     },
     "orderTabbing": {
         "cancelled": "Отменено",

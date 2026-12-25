@@ -37,6 +37,7 @@ use App\Models\WysiwygImage;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 
 class ProductsController extends ControllerHelper
 {
@@ -211,75 +212,75 @@ class ProductsController extends ControllerHelper
     {
 
         try {
+            // Prefer the translation, but keep the base title when the language
+            // row is missing. New brands can store the name only in brand_langs.
             $lang = $request->header('language');
-
+            $res['brands'] = $this->dropdownTitles(
+                Brand::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'brand_langs',
+                'brand_id',
+                $lang
+            );
+            $res['categories'] = $this->dropdownTitles(
+                Category::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'category_langs',
+                'category_id',
+                $lang
+            );
+            $res['tax_rules'] = $this->dropdownTitles(
+                TaxRules::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'tax_rule_langs',
+                'tax_rule_id',
+                $lang
+            );
+            $res['shipping_rules'] = $this->dropdownTitles(
+                ShippingRule::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'shipping_rule_langs',
+                'shipping_rule_id',
+                $lang
+            );
+            $res['product_collections'] = $this->dropdownTitles(
+                ProductCollection::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'product_collection_langs',
+                'product_collection_id',
+                $lang
+            );
+            $res['bundle_deals'] = $this->dropdownTitles(
+                BundleDeal::orderBy('created_at', 'ASC')->get(['id', 'title']),
+                'bundle_deal_langs',
+                'bundle_deal_id',
+                $lang
+            );
+            $attributes = Attribute::with(['values' => function ($query) {
+                $query->select('id', 'title', 'attribute_id');
+            }])->orderBy('created_at', 'ASC')->get(['id', 'title']);
+            $res['attributes'] = $this->dropdownTitles($attributes, 'attribute_langs', 'attribute_id', $lang);
             if ($lang) {
-
-                $res['brands'] = Brand::leftJoin('brand_langs as bl',
-                    function ($join) use ($lang) {
-                        $join->on('brands.id', '=', 'bl.brand_id');
-                        $join->where('bl.lang', $lang);
-                    })->select('brands.title', 'brands.id', 'bl.title')
-                    ->orderBy('brands.created_at', 'ASC')->get();
-
-                $res['categories'] = Category::leftJoin('category_langs as cl',
-                    function ($join) use ($lang) {
-                        $join->on('categories.id', '=', 'cl.category_id');
-                        $join->where('cl.lang', $lang);
-                    })->select('categories.title', 'categories.id', 'cl.title')
-                    ->orderBy('categories.created_at', 'ASC')->get();
-
-                $res['tax_rules'] = TaxRules::leftJoin('tax_rule_langs as trl',
-                    function ($join) use ($lang) {
-                        $join->on('tax_rules.id', '=', 'trl.tax_rule_id');
-                        $join->where('trl.lang', $lang);
-                    })->select('tax_rules.title', 'tax_rules.id', 'trl.title')
-                    ->orderBy('tax_rules.created_at', 'ASC')->get();
-
-                $res['shipping_rules'] = ShippingRule::leftJoin('shipping_rule_langs as srl',
-                    function ($join) use ($lang) {
-                        $join->on('shipping_rules.id', '=', 'srl.shipping_rule_id')->where('srl.lang', $lang);
-                    })->select('shipping_rules.title', 'shipping_rules.id', 'srl.title')
-                    ->orderBy('shipping_rules.created_at', 'ASC')->get();
-
-                $res['product_collections'] = ProductCollection::leftJoin('product_collection_langs as pcl',
-                    function ($join) use ($lang) {
-                        $join->on('product_collections.id', '=', 'pcl.product_collection_id')
-                            ->where('pcl.lang', $lang);
-                    })->select('product_collections.title', 'product_collections.id', 'pcl.title')
-                    ->orderBy('product_collections.created_at', 'ASC')->get();
-
-                $res['bundle_deals'] = BundleDeal::leftJoin('bundle_deal_langs as bdl',
-                    function ($join) use ($lang) {
-                        $join->on('bundle_deals.id', '=', 'bdl.bundle_deal_id')
-                            ->where('bdl.lang', $lang);
-                    })->select('bundle_deals.title', 'bundle_deals.id', 'bdl.title')
-                    ->orderBy('bundle_deals.created_at', 'ASC')->get();
-
-
-                $res['attributes'] = Attribute::with(['values' => function ($query) use ($lang) {
-                    $query->leftJoin('attribute_value_langs as avl',
-                        function ($join) use ($lang) {
-                            $join->on('attribute_values.id', '=', 'avl.attribute_value_id');
-                            $join->where('avl.lang', $lang);
-                        })
-                        ->select('attribute_values.*', 'avl.title');
-                }])->leftJoin('attribute_langs as al',
-                    function ($join) use ($lang) {
-                        $join->on('attributes.id', '=', 'al.attribute_id')
-                            ->where('al.lang', $lang);
-                    })->select('attributes.title', 'attributes.id', 'al.title')
-                    ->orderBy('attributes.created_at', 'ASC')->get();
-
+                $valueIds = [];
+                foreach ($attributes as $attribute) {
+                    foreach (($attribute->values ?? []) as $value) {
+                        $valueIds[] = $value->id;
+                    }
+                }
+                $valueTitles = $valueIds
+                    ? DB::table('attribute_value_langs')->where('lang', $lang)->whereIn('attribute_value_id', $valueIds)->pluck('title', 'attribute_value_id')
+                    : collect();
+                foreach ($res['attributes'] as $index => $attribute) {
+                    $values = [];
+                    foreach (($attributes[$index]->values ?? []) as $value) {
+                        $translated = trim((string) ($valueTitles[$value->id] ?? ''));
+                        $values[] = [
+                            'id' => $value->id,
+                            'title' => $translated !== '' ? $translated : $value->title,
+                            'attribute_id' => $value->attribute_id,
+                        ];
+                    }
+                    $res['attributes'][$index]['values'] = $values;
+                }
             } else {
-                $res['brands'] = Brand::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['categories'] = Category::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['tax_rules'] = TaxRules::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['shipping_rules'] = ShippingRule::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['product_collections'] = ProductCollection::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['bundle_deals'] = BundleDeal::orderBy('created_at', 'ASC')->get(['id', 'title']);
-                $res['attributes'] = Attribute::with('values')
-                    ->orderBy('created_at', 'ASC')->get(['id', 'title']);
+                foreach ($res['attributes'] as $index => $attribute) {
+                    $res['attributes'][$index]['values'] = $attributes[$index]->values;
+                }
             }
 
             // Список продавцов/магазинов — только для админов (не vendor)
@@ -310,6 +311,28 @@ class ProductsController extends ControllerHelper
             return response()->json(Validation::error($request->token, $ex->getMessage()));
         }
 
+    }
+
+    private function dropdownTitles($rows, string $langTable, string $foreignKey, ?string $lang): array
+    {
+        $translated = collect();
+        if ($lang && $rows->isNotEmpty()) {
+            $translated = DB::table($langTable)
+                ->where('lang', $lang)
+                ->whereIn($foreignKey, $rows->pluck('id'))
+                ->pluck('title', $foreignKey);
+        }
+
+        return $rows->map(function ($row) use ($translated) {
+            $title = trim((string) ($translated[$row->id] ?? ''));
+            if ($title === '') {
+                $title = trim((string) $row->title);
+            }
+            return [
+                'id' => $row->id,
+                'title' => $title,
+            ];
+        })->values()->all();
     }
 
 

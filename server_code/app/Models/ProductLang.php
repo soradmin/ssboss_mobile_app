@@ -11,6 +11,6 @@ class ProductLang extends Model
 
     protected $fillable = [
         'product_id', 'description', 'title', 'overview', 'unit', 'badge', 'meta_title',
-        'meta_description', 'lang'
+        'meta_description', 'meta_keywords', 'lang'
     ];
 }

@@ -192,6 +192,61 @@ class Utils
 
     }
 
+    /**
+     * Prefer the translation, but keep the base-table value when the
+     * language row is missing or its column is empty. PDO otherwise
+     * overwrites the base column with NULL.
+     */
+    public static function langFallbacks(string $table, array $columns, string $alias = 'cl'): array
+    {
+        $out = [];
+        foreach ($columns as $column) {
+            if (!preg_match('/^[A-Za-z0-9_]+$/', $table.$alias.$column)) {
+                continue;
+            }
+            $out[] = \Illuminate\Support\Facades\DB::raw(
+                "COALESCE(NULLIF({$alias}.{$column}, ''), {$table}.{$column}) as {$column}"
+            );
+        }
+        return $out;
+    }
+
+    /**
+     * MySQL utf8/utf8mb3 cannot store 4-byte chars (emoji 🇹🇷 etc.).
+     * Strip them so product save does not die with SQLSTATE 1366.
+     * Prefer migrating DB columns to utf8mb4 when possible.
+     */
+    public static function stripMysqlIncompatibleChars($value)
+    {
+        if ($value === null || $value === '') {
+            return $value;
+        }
+        if (!is_string($value)) {
+            return $value;
+        }
+
+        // Remove code points above U+FFFF (emoji, many symbols).
+        $clean = @preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', $value);
+        if ($clean === null) {
+            // Invalid UTF-8: strip 4-byte UTF-8 sequences as raw bytes.
+            $clean = preg_replace('/[\xF0-\xF7][\x80-\xBF]{3}/', '', $value);
+        }
+        return $clean === null ? $value : $clean;
+    }
+
+    public static function sanitizeProductTextFields(array $data, array $fields = [
+        'title', 'description', 'overview', 'unit', 'badge', 'tags',
+        'meta_title', 'meta_description', 'meta_keywords', 'slug',
+    ]): array
+    {
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $data) && is_string($data[$field])) {
+                $data[$field] = self::stripMysqlIncompatibleChars($data[$field]);
+            }
+        }
+        return $data;
+    }
+
     public static function orderDetailRedirect(){
         return config('env.url.CLIENT_BASE_URL') . config('env.redirect.ORDER_DETAIL_REDIRECT');
     }
@@ -280,6 +335,30 @@ class Utils
 
     public static function formatDate($date, $format = 'h:i a, d M, y'){
         return Carbon::parse($date)->format($format);
+    }
+
+    /**
+     * Latin URL slug with Cyrillic transliteration (Laravel Str::slug).
+     */
+    public static function makeSlug($text, $fallback = 'item')
+    {
+        $slug = \Illuminate\Support\Str::slug((string) $text);
+        if ($slug === '') {
+            $slug = $fallback . '-' . substr(md5((string) $text . microtime(true)), 0, 8);
+        }
+        return $slug;
+    }
+
+    /**
+     * Normalize request slug from slug or title so Cyrillic never stays in URLs.
+     */
+    public static function normalizeRequestSlug($request, $fallback = 'item', $titleKey = 'title')
+    {
+        $rawSlug = trim((string) $request->input('slug', ''));
+        $source = $rawSlug !== '' ? $rawSlug : (string) $request->input($titleKey, '');
+        $slug = self::makeSlug($source, $fallback);
+        $request->merge(['slug' => $slug]);
+        return $slug;
     }
 
 
@@ -392,6 +471,44 @@ class Utils
     }
 
 
+    public static function resolveOrderCustomerName($order): ?string
+    {
+        if (!$order) {
+            return null;
+        }
+
+        if ($order->user && !empty(trim((string) ($order->user->name ?? '')))) {
+            return trim($order->user->name);
+        }
+
+        if ($order->guest_user && !empty(trim((string) ($order->guest_user->name ?? '')))) {
+            return trim($order->guest_user->name);
+        }
+
+        if ($order->relationLoaded('user_info') && $order->user_info
+            && !empty(trim((string) ($order->user_info->name ?? '')))) {
+            return trim($order->user_info->name);
+        }
+
+        return null;
+    }
+
+
+    public static function enrichOrderAddressCustomerName($order): void
+    {
+        if (!$order || !$order->address) {
+            return;
+        }
+
+        $customerName = self::resolveOrderCustomerName($order);
+        if (!$customerName) {
+            return;
+        }
+
+        $order->address->address_label = $order->address->name;
+        $order->address->name = $customerName;
+        $order->customer_name = $customerName;
+    }
 
 
 }

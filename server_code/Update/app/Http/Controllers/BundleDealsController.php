@@ -39,7 +39,7 @@ class BundleDealsController extends ControllerHelper
                     $join->on('pcl.bundle_deal_id', '=', 'bundle_deals.id');
                     $join->where('pcl.lang', $lang);
                 });
-                $query = $query->select('bundle_deals.*', 'pcl.title');
+                $query = $query->select(array_merge(['bundle_deals.*'], Utils::langFallbacks('bundle_deals', ['title'], 'pcl')));
 
                 if ($request->q) {
                     $query = $query->where('pcl.title', 'LIKE', "%{$request->q}%");

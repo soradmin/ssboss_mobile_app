@@ -2105,7 +2105,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ),
       child: InkWell(
         onTap: () {
-          context.push('/product/${product.id}', extra: product);
+          final av = product.variantAttributeValueId;
+          final path = (av != null && av > 0)
+              ? '/product/${product.id}?av=$av'
+              : '/product/${product.id}';
+          context.push(path, extra: product);
         },
         borderRadius: BorderRadius.circular(16),
         child: Column(
@@ -2414,7 +2418,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   Widget _productGridCard(Product product) {
     return ProductGridCard(
-      key: ValueKey('home-product-${product.id}'),
+      key: ValueKey('home-product-${product.listingKey}'),
       product: product,
       onAddToCart: _showAttributeSelectionBottomSheet,
     );
@@ -3491,7 +3495,13 @@ class _ProductCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return InkWell(
-      onTap: () => context.push('/product/${p.id}', extra: p),
+      onTap: () {
+        final av = p.variantAttributeValueId;
+        final path = (av != null && av > 0)
+            ? '/product/${p.id}?av=$av'
+            : '/product/${p.id}';
+        context.push(path, extra: p);
+      },
       borderRadius: BorderRadius.circular(8),
       child: Container(
         decoration: BoxDecoration(

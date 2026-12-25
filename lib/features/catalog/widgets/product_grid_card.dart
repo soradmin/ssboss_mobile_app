@@ -110,7 +110,11 @@ class ProductGridCard extends ConsumerWidget {
               precacheImage(CachedNetworkImageProvider(url), context),
             );
           }
-          context.push('/product/${product.id}', extra: product);
+          final av = product.variantAttributeValueId;
+          final path = (av != null && av > 0)
+              ? '/product/${product.id}?av=$av'
+              : '/product/${product.id}';
+          context.push(path, extra: product);
         },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

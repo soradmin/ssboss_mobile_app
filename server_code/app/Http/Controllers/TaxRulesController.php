@@ -150,7 +150,7 @@ class TaxRulesController extends ControllerHelper
                     return $isOwner;
                 }
 
-                $price = (int)$request->price;
+                $price = is_numeric($request->price) ? (float)$request->price : 0;
 
                 $filtered = array_filter($request->all(), function ($element) {
                     return '' !== trim($element);

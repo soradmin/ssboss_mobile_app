@@ -404,16 +404,18 @@ class OrderApi {
   }
 
   /// Отменить заказ
-  Future<Result<void>> cancelOrder(int orderId, {String? reason}) async {
+  Future<Result<void>> cancelOrder(
+    int orderId, {
+    required String title,
+    String? message,
+  }) async {
     try {
       print('[DEBUG] OrderApi.cancelOrder: Отменяем заказ $orderId');
 
       final payload = <String, dynamic>{
         'order_id': orderId,
-        'title': 'Отмена заказа',
-        'message': reason?.trim().isNotEmpty == true
-            ? reason!.trim()
-            : 'Заказ отменен пользователем через мобильное приложение',
+        'title': title.trim(),
+        'message': message?.trim() ?? '',
       };
 
       // Для гостевых заказов серверу нужен user_token

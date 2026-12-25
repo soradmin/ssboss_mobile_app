@@ -42,7 +42,7 @@ class HomeSlidersController extends ControllerHelper
                     $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('home_sliders.*', 'cl.title');
+                $query = $query->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])));
             }
 
 
@@ -94,7 +94,7 @@ class HomeSlidersController extends ControllerHelper
                     $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('home_sliders.*', 'cl.title');
+                $query = $query->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])));
             }
 
             $homeSlider = $query->find($id);
@@ -340,7 +340,7 @@ class HomeSlidersController extends ControllerHelper
                     $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('home_sliders.*', 'cl.title');
+                $query = $query->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])));
             }
 
             $data = $query->find($id);
@@ -432,7 +432,7 @@ class HomeSlidersController extends ControllerHelper
                     $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('home_sliders.*', 'cl.title');
+                $query = $query->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])));
             }
 
             $homeSlider = $query->find($id);

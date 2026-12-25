@@ -35,7 +35,7 @@ class BannersController extends ControllerHelper
                     $join->on('cl.banner_id', '=', 'banners.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('banners.*', 'cl.title');
+                $query = $query->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])));
             }
 
 
@@ -74,7 +74,7 @@ class BannersController extends ControllerHelper
                     $join->on('cl.banner_id', '=', 'banners.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('banners.*', 'cl.title');
+                $query = $query->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])));
             }
             $banner = $query->find($id);
 
@@ -317,7 +317,7 @@ class BannersController extends ControllerHelper
                     $join->on('cl.banner_id', '=', 'banners.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('banners.*', 'cl.title');
+                $query = $query->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])));
             }
             $data = $query->find($id);
 
@@ -408,7 +408,7 @@ class BannersController extends ControllerHelper
                     $join->on('cl.banner_id', '=', 'banners.id');
                     $join->where('cl.lang', $lang);
                 });
-                $query = $query->select('banners.*', 'cl.title');
+                $query = $query->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])));
             }
             $banner = $query->find($id);
 

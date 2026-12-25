@@ -557,7 +557,11 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                 if (index >= _products.length) {
                   return const ProductGridCardSkeleton();
                 }
-                return ProductGridCard(product: _products[index]);
+                final p = _products[index];
+                return ProductGridCard(
+                  key: ValueKey(p.listingKey),
+                  product: p,
+                );
               },
             ),
           ),

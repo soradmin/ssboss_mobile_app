@@ -11,6 +11,7 @@ use App\Models\OrderedProduct;
 use App\Models\UpdatedInventory;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use App\Models\Product;
 
 class UpdatedInventoriesController extends Controller
@@ -18,24 +19,11 @@ class UpdatedInventoriesController extends Controller
     public function byProduct(Request $request, $productId)
     {
         try {
-            $lang = $request->header('language');
-
-            $query = UpdatedInventory::query();
-
-            if ($lang) {
-                $query = $query->with(['inventory_attributes.attribute_value' => function ($query) use ($lang) {
-                    $query->leftJoin('attribute_value_langs as avl',
-                        function ($join) use ($lang) {
-                            $join->on('attribute_values.id', '=', 'avl.attribute_value_id');
-                            $join->where('avl.lang', $lang);
-                        })
-                        ->select('attribute_values.*', 'avl.title');
-                }]);
-            } else {
-                $query = $query->with('inventory_attributes.attribute_value');
-            }
-
-            $data = $query->where('product_id', $productId)->get();
+            // Admin inventory must use base attribute_values titles — lang joins
+            // previously blanked titles and broke the attributes UI.
+            $data = UpdatedInventory::with('inventory_attributes.attribute_value')
+                ->where('product_id', $productId)
+                ->get();
 
             return response()->json(new Response($request->token, $data));
 
@@ -55,24 +43,16 @@ class UpdatedInventoriesController extends Controller
                 return response()->json($validate);
             }
 
-            $orderedProducts = OrderedProduct::where('product_id', $productId)->get('inventory_id');
-            $opArr = array_unique(array_column($orderedProducts->toArray(), 'inventory_id'));
-
-            $reqInventoryIds = array_filter(array_column($request->inventories, 'id'));
-
-            foreach ($reqInventoryIds as $id) {
-                $index = array_search($id, $opArr);
-                if ($index > -1) {
-                    unset($opArr[$index]);
-                }
-            }
-
-            if ($opArr) {
-                return response()->json(Validation::error(null,
-                    __('lang.inventory_used', [], $lang),
-                    'inventory'
-                ));
-            }
+            // Любая комбинация, уже попавшая в заказ (даже отменённый), защищена FK
+            // ordered_products.inventory_id → updated_inventories.id. Удалять нельзя.
+            $protectedInventoryIds = OrderedProduct::query()
+                ->where('product_id', $productId)
+                ->whereNotNull('inventory_id')
+                ->where('inventory_id', '!=', 0)
+                ->pluck('inventory_id')
+                ->unique()
+                ->values()
+                ->all();
 
 
             $now = Carbon::now();
@@ -198,14 +178,33 @@ class UpdatedInventoriesController extends Controller
             }
 
 
-            // Deleting inventories
-            InventoryAttribute::whereIn('inventory_id', $deletedInventories)->delete();
+            // Ещё раз отфильтруем по FK (на случай гонок / пропущенных id).
+            if (!empty($deletedInventories)) {
+                $stillReferenced = OrderedProduct::whereIn('inventory_id', $deletedInventories)
+                    ->pluck('inventory_id')
+                    ->unique()
+                    ->all();
+                $protectedInventoryIds = array_values(array_unique(array_merge(
+                    $protectedInventoryIds,
+                    $stillReferenced
+                )));
+            }
 
+            // Комбинации из заказов не удаляем — только снимаем с продажи.
+            if (!empty($protectedInventoryIds)) {
+                $toKeep = array_values(array_intersect($deletedInventories, $protectedInventoryIds));
+                $deletedInventories = array_values(array_diff($deletedInventories, $protectedInventoryIds));
+                if (!empty($toKeep)) {
+                    UpdatedInventory::whereIn('id', $toKeep)->update(['quantity' => 0]);
+                }
+            }
 
-            Cart::whereIn('inventory_id', $deletedInventories)->delete();
-
-
-            UpdatedInventory::whereIn('id', $deletedInventories)->delete();
+            // Deleting inventories that are safe to remove
+            if (!empty($deletedInventories)) {
+                InventoryAttribute::whereIn('inventory_id', $deletedInventories)->delete();
+                Cart::whereIn('inventory_id', $deletedInventories)->delete();
+                UpdatedInventory::whereIn('id', $deletedInventories)->delete();
+            }
 
 
             $result = UpdatedInventory::with('inventory_attributes.attribute_value')

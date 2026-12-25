@@ -78,6 +78,15 @@ class Product {
   final List<ProductVideo> videos; // Список всех видео
   final List<ProductAttribute> attributes;
 
+  /// Days until delivery from shipping rule place (`day_needed`), if available.
+  final int? shippingDayNeeded;
+
+  /// Visual variant (e.g. color) for catalog cards — same product, different cover.
+  final int? variantAttributeValueId;
+
+  /// Unique list key: `{id}-{variantAttributeValueId}` or `{id}-0`.
+  final String listingKey;
+
   /// Товар со скидкой: есть зачёркнутая старая цена (selling) и цена со скидкой (offered).
   bool get hasDiscount {
     if (oldPrice == null) return false;
@@ -102,7 +111,13 @@ class Product {
     this.images = const [], // По умолчанию пустой список
     this.videos = const [], // По умолчанию пустой список
     this.attributes = const [],
-  });
+    this.shippingDayNeeded,
+    this.variantAttributeValueId,
+    String? listingKey,
+  }) : listingKey = listingKey ??
+            (variantAttributeValueId != null && variantAttributeValueId > 0
+                ? '$id-$variantAttributeValueId'
+                : '$id-0');
 
   factory Product.fromJson(Map<String, dynamic> j) {
     // Отладочная информация для проверки полей
@@ -272,6 +287,23 @@ class Product {
       print('[DEBUG] Атрибуты не найдены. Проверены ключи: attribute, attributes, product_attribute, product_attributes');
     }
 
+    final rawAv = j['variant_attribute_value_id'];
+    int? variantAvId;
+    if (rawAv != null) {
+      variantAvId = rawAv is int ? rawAv : int.tryParse(rawAv.toString());
+      if (variantAvId != null && variantAvId <= 0) variantAvId = null;
+    }
+    final listingKeyRaw = j['listing_key']?.toString();
+    int? shippingDayNeeded = resolveShippingDayNeeded(j['shipping_rule']);
+    if (shippingDayNeeded == null && j['shipping_day_needed'] != null) {
+      final rawDays = j['shipping_day_needed'];
+      shippingDayNeeded =
+          rawDays is int ? rawDays : int.tryParse(rawDays.toString());
+      if (shippingDayNeeded != null && shippingDayNeeded < 0) {
+        shippingDayNeeded = null;
+      }
+    }
+
     return Product(
       id: id,
       name: name,
@@ -290,6 +322,11 @@ class Product {
       images: images,
       videos: videos,
       attributes: attributes,
+      shippingDayNeeded: shippingDayNeeded,
+      variantAttributeValueId: variantAvId,
+      listingKey: (listingKeyRaw != null && listingKeyRaw.isNotEmpty)
+          ? listingKeyRaw
+          : null,
     );
   }
 
@@ -311,6 +348,9 @@ class Product {
       'descriptionImages': descriptionImages,
       'images': images.map((img) => img.toJson()).toList(),
       'videos': videos.map((vid) => vid.toJson()).toList(),
+      if (shippingDayNeeded != null) 'shipping_day_needed': shippingDayNeeded,
+      'variant_attribute_value_id': variantAttributeValueId,
+      'listing_key': listingKey,
       'attribute': attributes
           .map((a) => {
                 'id': a.id,
@@ -363,6 +403,9 @@ class Product {
     List<ProductImage>? images,
     List<ProductVideo>? videos,
     List<ProductAttribute>? attributes,
+    int? shippingDayNeeded,
+    int? variantAttributeValueId,
+    String? listingKey,
   }) {
     return Product(
       id: id ?? this.id,
@@ -382,7 +425,54 @@ class Product {
       images: images ?? this.images,
       videos: videos ?? this.videos,
       attributes: attributes ?? this.attributes,
+      shippingDayNeeded: shippingDayNeeded ?? this.shippingDayNeeded,
+      variantAttributeValueId:
+          variantAttributeValueId ?? this.variantAttributeValueId,
+      listingKey: listingKey ?? this.listingKey,
     );
+  }
+
+  /// Mirror storefront: prefer place with country ALL, else highest price.
+  static int? resolveShippingDayNeeded(dynamic shippingRule) {
+    if (shippingRule is! Map) return null;
+    final places = shippingRule['shipping_places'];
+    if (places is! List || places.isEmpty) return null;
+
+    Map? allCountry;
+    Map? maxPricePlace;
+    var maxPrice = -1.0;
+    for (final raw in places) {
+      if (raw is! Map) continue;
+      final country = (raw['country'] ?? '').toString().toUpperCase();
+      if (country == 'ALL') allCountry = raw;
+      final price = raw['price'] is num
+          ? (raw['price'] as num).toDouble()
+          : double.tryParse(raw['price']?.toString() ?? '') ?? 0;
+      if (price >= maxPrice) {
+        maxPrice = price;
+        maxPricePlace = raw;
+      }
+    }
+    final chosen = allCountry ?? maxPricePlace;
+    if (chosen == null) return null;
+    final rawDays = chosen['day_needed'];
+    if (rawDays == null) return null;
+    final days = rawDays is int ? rawDays : int.tryParse(rawDays.toString());
+    if (days == null || days < 0) return null;
+    return days;
+  }
+
+  /// Attribute used for WB-style color/variant thumbnails (prefer Color/Цвет).
+  static ProductAttribute? visualAttributeOf(List<ProductAttribute> attrs) {
+    if (attrs.isEmpty) return null;
+    const needles = ['цвет', 'color', 'colour', 'rang', 'ранг'];
+    for (final a in attrs) {
+      final t = a.title.toLowerCase().trim();
+      for (final n in needles) {
+        if (t.contains(n)) return a;
+      }
+    }
+    return attrs.first;
   }
 }
 

@@ -230,7 +230,8 @@ Route::group([
             Route::get('all', [ProductsController::class, 'all']);
             Route::get('find/{id}', [ProductsController::class, 'find']);
             Route::get('dropdown-data', [ProductsController::class, 'dropDownData']);
-            Route::post('action/{product?}', [ProductsController::class, 'action']);
+            // Must be {id?} to match ProductsController::action(..., $id) — Laravel injects by name.
+            Route::post('action/{id?}', [ProductsController::class, 'action']);
             Route::delete('delete/{id}', [ProductsController::class, 'delete']);
             Route::post('upload/{id?}', [ProductsController::class, 'upload']);
             Route::post('upload-video/{id?}', [ProductsController::class, 'uploadVideo']);

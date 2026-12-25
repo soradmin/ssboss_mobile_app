@@ -17,6 +17,7 @@ use App\Models\Helper\FileHelper;
 use App\Models\Helper\Response;
 use App\Models\Helper\Utils;
 use App\Models\Helper\Validation;
+use App\Services\ProductListingExpander;
 use App\Models\HomeSlider;
 use App\Models\Language;
 use App\Models\Order;
@@ -82,14 +83,14 @@ class FrontendController extends Controller
                     $join->on('cl.category_id', '=', 'categories.id');
                     $join->where('cl.lang', $lang);
                 });
-                $queryCat = $queryCat->select('categories.*', 'cl.title');
+                $queryCat = $queryCat->select(array_merge(['categories.*'], Utils::langFallbacks('categories', ['title'])));
 
                 $queryCat = $queryCat->with(['child' => function ($queryCat) use ($lang) {
                     $queryCat->leftJoin('category_langs as cl', function ($join) use ($lang) {
                         $join->on('cl.category_id', '=', 'categories.id');
                         $join->where('cl.lang', $lang);
                     });
-                    $queryCat->select('categories.*', 'cl.title');
+                    $queryCat->select(array_merge(['categories.*'], Utils::langFallbacks('categories', ['title'])));
                 }]);
 
 
@@ -126,7 +127,7 @@ class FrontendController extends Controller
                             $join->where('pcl.lang', $lang);
                         })
                         ->where('product_collections.status', Config::get('constants.status.PUBLIC'))
-                        ->select('product_collections.id', 'product_collections.title', 'pcl.title')
+                        ->select(array_merge(['product_collections.id'], \App\Models\Helper\Utils::langFallbacks('product_collections', ['title'], 'pcl')))
                         ->get();
 
                     $allShipping = ShippingRule::leftJoin('shipping_rule_langs as srl',
@@ -287,15 +288,19 @@ class FrontendController extends Controller
                 } else if ($request->sortby == 'avg_customer_review') {
                     $query = $query->orderBy('products.rating', 'desc');
                 } else {
-                    $query = $query->orderBy('products.created_at', 'desc');
+                    $query = $query->orderBy('products.created_at', 'desc')
+                        ->orderBy('products.id', 'desc');
                 }
             } else {
-                $query = $query->orderBy('products.updated_at', 'desc');
+                // Newest published products first (not updated_at — edits to variants
+                // must not push older items above freshly uploaded ones).
+                $query = $query->orderBy('products.created_at', 'desc')
+                    ->orderBy('products.id', 'desc');
             }
 
             $pagination = Config::get('constants.listing.PAGINATION');
 
-            $data['result'] = $query->paginate($pagination);
+            $data['result'] = ProductListingExpander::expand($query->paginate($pagination));
 
             //$data['sub_category'] = $subCategory;
             $data['category'] = $category;
@@ -332,7 +337,11 @@ class FrontendController extends Controller
                         $join->on('sl.store_id', '=', 'stores.id');
                         $join->where('sl.lang', $lang);
                     })
-                    ->select('stores.*', 'sl.name', 'sl.meta_title', 'sl.meta_description', 'sl.meta_keywords')
+                    ->select(
+                        'stores.*',
+                        DB::raw("COALESCE(NULLIF(sl.name, ''), stores.name) as name"),
+                        'sl.meta_title', 'sl.meta_description', 'sl.meta_keywords'
+                    )
                     ->first();
 
 
@@ -420,15 +429,17 @@ class FrontendController extends Controller
                 } else if ($request->sortby == 'avg_customer_review') {
                     $query = $query->orderBy('products.rating', 'desc');
                 } else {
-                    $query = $query->orderBy('products.created_at', 'desc');
+                    $query = $query->orderBy('products.created_at', 'desc')
+                        ->orderBy('products.id', 'desc');
                 }
             } else {
-                $query = $query->orderBy('products.updated_at', 'desc');
+                $query = $query->orderBy('products.created_at', 'desc')
+                    ->orderBy('products.id', 'desc');
             }
 
             $pagination = Config::get('constants.listing.PAGINATION');
 
-            $data['result'] = $query->paginate($pagination);
+            $data['result'] = ProductListingExpander::expand($query->paginate($pagination));
             $data['store'] = $store;
             $data['following'] = false;
             $data['review'] = 0;
@@ -554,19 +565,33 @@ class FrontendController extends Controller
     {
         try {
 
-            $langCode = $request->locale_code;
+            $langCode = $request->locale_code
+                ?? $request->input('locale_code')
+                ?? $request->query('locale_code')
+                ?? $request->header('locale_code')
+                ?? session('admin_locale');
 
-            $cacheKey = "admin-lang" . $langCode;
-            if (!$langCode) {
-                $cacheKey = "admin-lang";
+            if ($langCode) {
+                session(['admin_locale' => $langCode]);
+            } else {
+                $langCode = \App\Models\Language::where('status', Config::get('constants.status.PUBLIC'))
+                    ->where('default', 1)
+                    ->value('code') ?: 'en';
             }
 
-            $resp = Utils::cacheRemember($cacheKey, function () use ($request, $langCode) {
+            // Guard against path traversal / missing locales.
+            $langCode = preg_replace('/[^a-zA-Z0-9_\-]/', '', (string) $langCode) ?: 'en';
+            $path = base_path('resources/lang/' . $langCode . '/admin.json');
+            if (!is_file($path)) {
+                $path = base_path('resources/lang/en/admin.json');
+                $langCode = 'en';
+            }
 
-                $data = file_get_contents(base_path() . '/resources/lang/' . $langCode . '/admin.json');
+            $cacheKey = 'admin-lang-v3-' . $langCode;
 
+            $resp = Utils::cacheRemember($cacheKey, function () use ($path) {
+                $data = file_get_contents($path);
                 return json_decode($data, true);
-
             });
 
             return response()->json(new Response(null, $resp));
@@ -660,7 +685,12 @@ class FrontendController extends Controller
                     $join->on('b.brand_id', '=', 'brands.id');
                     $join->where('b.lang', $lang);
                 });
-                $query = $query->select('brands.id', 'brands.slug', 'brands.image', 'b.title');
+                $query = $query->select(
+                    'brands.id',
+                    'brands.slug',
+                    'brands.image',
+                    DB::raw('COALESCE(NULLIF(b.title, ""), brands.title) as title')
+                );
 
 
             } else {
@@ -703,7 +733,7 @@ class FrontendController extends Controller
                         $join->on('cl.category_id', '=', 'categories.id');
                         $join->where('cl.lang', $lang);
                     });
-                    $queryC = $queryC->select('categories.id', 'categories.image', 'cl.title', 'categories.slug');
+                    $queryC = $queryC->select(array_merge(['categories.id', 'categories.image', 'categories.slug'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])));
 
                     $queryP = $queryP->leftJoin('product_langs as pl', function ($join) use ($lang) {
                         $join->on('pl.product_id', '=', 'products.id');
@@ -766,7 +796,7 @@ class FrontendController extends Controller
                 $queryP = $queryP->limit(Config::get('constants.pagination.FRONTEND_SEARCH'));
                 $queryP = $queryP->where('products.status', Config::get('constants.status.PUBLIC'));
 
-                $data['product'] = $queryP->get();
+                $data['product'] = ProductListingExpander::expand($queryP->get());
             }
 
             return response()->json(new Response($request->token, $data));
@@ -834,7 +864,7 @@ class FrontendController extends Controller
                                 $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                                 $join->where('cl.lang', $lang);
                             })
-                            ->select('home_sliders.*', 'cl.title')
+                            ->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])))
                             ->with(['source_categories.category'])
                             ->with('source_products.product')
                             ->find($request->home_spm);
@@ -845,7 +875,7 @@ class FrontendController extends Controller
                                 $join->on('cl.banner_id', '=', 'banners.id');
                                 $join->where('cl.lang', $lang);
                             })
-                            ->select('banners.*', 'cl.title')
+                            ->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])))
                             ->with(['source_categories.category'])
                             ->with('source_products.product')
                             ->find($request->banner);
@@ -872,7 +902,7 @@ class FrontendController extends Controller
                         $join->on('cl.category_id', '=', 'categories.id');
                         $join->where('cl.lang', $lang);
                     })
-                        ->select('categories.id', 'cl.title', 'categories.slug')
+                        ->select(array_merge(['categories.id', 'categories.slug'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])))
                         ->where('parent', 0)
                         ->orWhere('parent', null)
                         ->where('status', Config::get('constants.status.PUBLIC'))
@@ -896,7 +926,7 @@ class FrontendController extends Controller
                             $join->where('pcl.lang', $lang);
                         })
                         ->where('product_collections.status', Config::get('constants.status.PUBLIC'))
-                        ->select('product_collections.id', 'product_collections.title', 'pcl.title')
+                        ->select(array_merge(['product_collections.id'], \App\Models\Helper\Utils::langFallbacks('product_collections', ['title'], 'pcl')))
                         ->get();
 
                     $allShipping = ShippingRule::leftJoin('shipping_rule_langs as srl',
@@ -1094,10 +1124,13 @@ class FrontendController extends Controller
                 } else if ($request->sortby == 'avg_customer_review') {
                     $query = $query->orderBy('products.rating', 'DESC');
                 } else {
-                    $query = $query->orderBy('products.updated_at', 'DESC');
+                    $query = $query->orderBy('products.created_at', 'DESC')
+                        ->orderBy('products.id', 'DESC');
                 }
             } else {
-                $query = $query->orderBy('products.updated_at', 'DESC');
+                // Newest published first — variant image edits must not reorder catalog.
+                $query = $query->orderBy('products.created_at', 'DESC')
+                    ->orderBy('products.id', 'DESC');
             }
 
             $pagination = Config::get('constants.listing.PAGINATION');
@@ -1106,7 +1139,7 @@ class FrontendController extends Controller
             }
 
 
-            $data['result'] = $query->paginate($pagination);
+            $data['result'] = ProductListingExpander::expand($query->paginate($pagination));
             $data['category'] = $category;
             $data['all_categories'] = $allCategories;
             $data['shipping'] = $allShipping;
@@ -1203,14 +1236,14 @@ class FrontendController extends Controller
                         $join->on('cl.category_id', '=', 'categories.id');
                         $join->where('cl.lang', $lang);
                     });
-                    $query = $query->select('categories.*', 'cl.title');
+                    $query = $query->select(array_merge(['categories.*'], Utils::langFallbacks('categories', ['title'])));
 
                     $query = $query->with(['in_footer_child' => function ($query) use ($lang) {
                         $query->leftJoin('category_langs as cl', function ($join) use ($lang) {
                             $join->on('cl.category_id', '=', 'categories.id');
                             $join->where('cl.lang', $lang);
                         });
-                        $query->select('categories.*', 'cl.title');
+                        $query->select(array_merge(['categories.*'], Utils::langFallbacks('categories', ['title'])));
                     }]);
 
 
@@ -1381,7 +1414,7 @@ class FrontendController extends Controller
                             $join->on('cl.home_slider_id', '=', 'home_sliders.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select('home_sliders.*', 'cl.title')
+                        ->select(array_merge(['home_sliders.*'], Utils::langFallbacks('home_sliders', ['title'])))
                         ->get();
 
                     // SITE FEATURES
@@ -1400,7 +1433,7 @@ class FrontendController extends Controller
                             $join->on('cl.banner_id', '=', 'banners.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select('banners.*', 'cl.title')
+                        ->select(array_merge(['banners.*'], Utils::langFallbacks('banners', ['title'])))
                         ->get();
 
                     // FEATURED CATEGORIES
@@ -1411,7 +1444,7 @@ class FrontendController extends Controller
                             $join->on('cl.category_id', '=', 'categories.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select('categories.*', 'cl.title')
+                        ->select(array_merge(['categories.*'], Utils::langFallbacks('categories', ['title'])))
                         ->limit(Config::get('constants.homePagePagination.FEATURED_CATEGORIES'))
                         ->get();
 
@@ -1434,7 +1467,7 @@ class FrontendController extends Controller
                             $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select(['flash_sales.*', 'cl.title'])
+                        ->select(array_merge(['flash_sales.*'], \App\Models\Helper\Utils::langFallbacks('flash_sales', ['title'])))
                         ->where('status', Config::get('constants.status.PUBLIC'))
                         ->where('end_time', '>=', date('Y-m-d H:i:s'))
                         ->get();
@@ -1463,7 +1496,8 @@ class FrontendController extends Controller
                                     'products.rating', 'products.shipping_rule_id',
                                     'flash_sale_products.price', 'flash_sales.end_time'
                                 ])
-                                ->orderBy('products.updated_at', 'DESC') // Sort products as needed
+                                ->orderBy('products.created_at', 'DESC')
+                                ->orderBy('products.id', 'DESC')
                                 ->take(Config::get('constants.homePagePagination.COLLECTION')); // Limit to 8 products per collection
                         }])
                         ->get();
@@ -1539,7 +1573,8 @@ class FrontendController extends Controller
                                 'products.rating', 'products.shipping_rule_id',
                                 'flash_sale_products.price', 'flash_sales.end_time'
                             ])
-                            ->orderBy('products.updated_at', 'DESC') // Sort products as needed
+                            ->orderBy('products.created_at', 'DESC')
+                            ->orderBy('products.id', 'DESC')
                             ->take(Config::get('constants.homePagePagination.COLLECTION')); // Limit to 8 products per collection
                         }])
                         ->get();
@@ -1588,6 +1623,10 @@ class FrontendController extends Controller
                 /*return response()->json(new Response(null, $data));*/
                 return $data;
             });
+
+            if (is_array($homeData)) {
+                $homeData = ProductListingExpander::expandHomeData($homeData);
+            }
 
             return response()->json(new Response(null, $homeData));
 
@@ -1654,9 +1693,9 @@ class FrontendController extends Controller
 
             $lang = $request->header('language');
 
-            $cacheKey = 'detail.' . $id . $lang;
+            $cacheKey = 'detail.v2.' . $id . $lang;
             if (!$lang) {
-                $cacheKey = 'detail.' . $id;
+                $cacheKey = 'detail.v2.' . $id;
             }
 
             $productData = Utils::cacheRemember($cacheKey, function () use ($request, $id, $lang) {
@@ -1679,7 +1718,10 @@ class FrontendController extends Controller
                                 $join->on('sl.store_id', '=', 'stores.id');
                                 $join->where('sl.lang', $lang);
                             })
-                                ->select('stores.*', 'sl.name');
+                                ->select(
+                                    'stores.*',
+                                    DB::raw("COALESCE(NULLIF(sl.name, ''), stores.name) as name")
+                                );
 
                         }])
                         ->with(['bundle_deal' => function ($query) use ($lang) {
@@ -1688,7 +1730,7 @@ class FrontendController extends Controller
                                 $join->on('pcl.bundle_deal_id', '=', 'bundle_deals.id');
                                 $join->where('pcl.lang', $lang);
                             })
-                                ->select('bundle_deals.id', 'bundle_deals.buy', 'bundle_deals.free', 'pcl.title');
+                                ->select(array_merge(['bundle_deals.id', 'bundle_deals.buy', 'bundle_deals.free'], \App\Models\Helper\Utils::langFallbacks('bundle_deals', ['title'], 'pcl')));
 
                         }])
                         ->with('product_image_names.attributes')
@@ -1726,11 +1768,19 @@ class FrontendController extends Controller
                         $join->where('pl.lang', $lang);
                     });
 
-                    $query = $query->select('products.*', 'pl.title',
-                        'pl.description', 'pl.overview', 'pl.unit', 'pl.badge', 'pl.meta_title',
-                        'pl.meta_description', 'pl.meta_keywords',
+                    $query = $query->select(
+                        'products.*',
+                        DB::raw("COALESCE(NULLIF(pl.title, ''), products.title) as title"),
+                        DB::raw("COALESCE(NULLIF(pl.description, ''), products.description) as description"),
+                        DB::raw("COALESCE(NULLIF(pl.overview, ''), products.overview) as overview"),
+                        DB::raw("COALESCE(NULLIF(pl.unit, ''), products.unit) as unit"),
+                        DB::raw("COALESCE(NULLIF(pl.badge, ''), products.badge) as badge"),
+                        DB::raw("COALESCE(NULLIF(pl.meta_title, ''), products.meta_title) as meta_title"),
+                        DB::raw("COALESCE(NULLIF(pl.meta_description, ''), products.meta_description) as meta_description"),
+                        DB::raw("COALESCE(NULLIF(pl.meta_keywords, ''), products.meta_keywords) as meta_keywords"),
                         'flash_sale_products.price', 'flash_sales.end_time',
-                        'user_wishlists.id as wishlisted');
+                        'user_wishlists.id as wishlisted'
+                    );
 
 
                     $query = $query->where('products.status', Config::get('constants.status.PUBLIC'));
@@ -1756,7 +1806,14 @@ class FrontendController extends Controller
                             $join->on('al.attribute_id', '=', 'attributes.id');
                             $join->where('al.lang', $lang);
                         })
-                        ->select('attributes.*', 'al.title')
+                        // COALESCE: если перевода нет — берём title из админки (иначе language-header затирает в null)
+                        ->select(
+                            'attributes.id',
+                            'attributes.created_at',
+                            'attributes.updated_at',
+                            'attributes.admin_id',
+                            DB::raw("COALESCE(NULLIF(al.title, ''), attributes.title) as title")
+                        )
                         ->with(['values' => function ($q) use ($id, $lang) {
                             $q->join('inventory_attributes as ia', function ($join) {
                                 $join->on('ia.attribute_value_id', '=', 'attribute_values.id');
@@ -1771,7 +1828,20 @@ class FrontendController extends Controller
                                         $join->on('attribute_values.id', '=', 'avl.attribute_value_id');
                                         $join->where('avl.lang', $lang);
                                     })
-                                ->select('attribute_values.*', 'i.*', 'ia.*', 'avl.title');
+                                ->select(
+                                    'attribute_values.id',
+                                    'attribute_values.attribute_id',
+                                    'attribute_values.created_at',
+                                    'attribute_values.updated_at',
+                                    'attribute_values.admin_id',
+                                    DB::raw("COALESCE(NULLIF(avl.title, ''), attribute_values.title) as title"),
+                                    'i.id as inventory_id',
+                                    'i.product_id',
+                                    'i.quantity',
+                                    'i.price',
+                                    'i.sku',
+                                    'ia.attribute_value_id'
+                                );
                         }])
                         ->get();
 
@@ -1797,7 +1867,7 @@ class FrontendController extends Controller
                                 $join->on('cl.category_id', '=', 'categories.id');
                                 $join->where('cl.lang', $lang);
                             })
-                                ->select('categories.id', 'categories.slug', 'categories.parent', 'cl.title');
+                                ->select(array_merge(['categories.id', 'categories.slug', 'categories.parent'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])));
                         }])
                         ->with(['category' => function ($pcQuery) use ($lang) {
 
@@ -1805,7 +1875,7 @@ class FrontendController extends Controller
                                 $join->on('cl.category_id', '=', 'categories.id');
                                 $join->where('cl.lang', $lang);
                             })
-                                ->select('categories.id', 'categories.slug', 'categories.parent', 'cl.title');
+                                ->select(array_merge(['categories.id', 'categories.slug', 'categories.parent'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])));
 
                         }])
                         ->where('product_id', $id)
@@ -1844,7 +1914,7 @@ class FrontendController extends Controller
                             $join->on('cl.category_id', '=', 'categories.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select('categories.id', 'categories.slug', 'cl.title');
+                        ->select(array_merge(['categories.id', 'categories.slug'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])));
 
                     $data['current_categories'] = $currentCategories->offset(0)
                         ->limit(10)
@@ -2092,7 +2162,10 @@ class FrontendController extends Controller
                         $join->on('cl.page_id', '=', 'pages.id');
                         $join->where('cl.lang', $lang);
                     });
-                    $query = $query->select('pages.*', 'cl.description', 'cl.title');
+                    $query = $query->select(array_merge(
+                        ['pages.*'],
+                        Utils::langFallbacks('pages', ['title', 'description'])
+                    ));
 
                     $page = $query->first();
 
@@ -2107,7 +2180,7 @@ class FrontendController extends Controller
 
 
                         $page['categories'] = $query->where('categories.status', Config::get('constants.status.PUBLIC'))
-                            ->select('categories.id', 'cl.title', 'categories.slug', 'categories.updated_at')
+                            ->select(array_merge(['categories.id', 'categories.slug', 'categories.updated_at'], \App\Models\Helper\Utils::langFallbacks('categories', ['title'])))
                             ->get();
 
                         $queryP = Product::query();
@@ -2192,7 +2265,7 @@ class FrontendController extends Controller
                             $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                             $join->where('cl.lang', $lang);
                         });
-                    $flashSaleQuery = $flashSaleQuery->select('flash_sales.*', 'cl.title');
+                    $flashSaleQuery = $flashSaleQuery->select(array_merge(['flash_sales.*'], Utils::langFallbacks('flash_sales', ['title'])));
                 }
 
 
@@ -2236,7 +2309,9 @@ class FrontendController extends Controller
                     }
 
 
-                    $data = $query->paginate(Config::get('constants.frontend.PAGINATION'));
+                    $data = ProductListingExpander::expand(
+                        $query->paginate(Config::get('constants.frontend.PAGINATION'))
+                    );
 
                     return response()->json(new Response(null, $data));
                 }
@@ -2264,7 +2339,7 @@ class FrontendController extends Controller
                             $join->on('cl.flash_sale_id', '=', 'flash_sales.id');
                             $join->where('cl.lang', $lang);
                         })
-                        ->select(['flash_sales.*', 'cl.title']);
+                        ->select(array_merge(['flash_sales.*'], \App\Models\Helper\Utils::langFallbacks('flash_sales', ['title'])));
 
                 } else {
                     $flashSaleQuery = $flashSaleQuery->with(['products' => function($query) use ($lang){
@@ -2285,7 +2360,11 @@ class FrontendController extends Controller
                     ->where('end_time', '>=', date('Y-m-d H:i:s'))
                     ->get();
 
-                return response()->json(new Response(null, $flashSales));
+                $expanded = ProductListingExpander::expandHomeData([
+                    'flash_sales' => $flashSales,
+                ]);
+
+                return response()->json(new Response(null, $expanded['flash_sales']));
             }
 
         } catch (\Exception $e) {
@@ -2479,6 +2558,8 @@ class FrontendController extends Controller
                     }
                 }
 
+                $data['suggestion_1'] = ProductListingExpander::expand($data['suggestion_1']);
+                $data['suggestion_2'] = ProductListingExpander::expand($data['suggestion_2']);
 
                 return response()->json(new Response(null, $data));
 

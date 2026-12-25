@@ -81,54 +81,159 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
   Future<void> _cancelOrder() async {
     if (_order == null) return;
 
-    final confirmed = await showDialog<bool>(
+    final resultData = await showDialog<Map<String, String>>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.tr('orders.cancel_order')),
-        content: Text(context.tr('orders.cancel_order') + '?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.tr('orders.cancel_no')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(context.tr('orders.cancel_yes')),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final reasons = <String>[
+          context.tr('orders.cancel_reason_changed_mind'),
+          context.tr('orders.cancel_reason_mistake'),
+          context.tr('orders.cancel_reason_cheaper'),
+          context.tr('orders.cancel_reason_delivery'),
+          context.tr('orders.cancel_reason_wrong_item'),
+          context.tr('orders.cancel_reason_other'),
+        ];
+        String? selectedReason;
+        final commentController = TextEditingController();
+        String? formError;
+
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(context.tr('orders.cancel_order')),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr('orders.cancel_reason'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: reasons.map((reason) {
+                          final selected = selectedReason == reason;
+                          return ChoiceChip(
+                            label: Text(reason),
+                            selected: selected,
+                            selectedColor: primaryColor.withOpacity(0.15),
+                            labelStyle: TextStyle(
+                              color: selected ? primaryColor : textPrimary,
+                              fontWeight:
+                                  selected ? FontWeight.w600 : FontWeight.w400,
+                            ),
+                            side: BorderSide(
+                              color: selected ? primaryColor : borderColor,
+                            ),
+                            onSelected: (_) {
+                              setDialogState(() {
+                                selectedReason = reason;
+                                formError = null;
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      if (formError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          formError!,
+                          style: const TextStyle(color: Colors.red, fontSize: 13),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Text(
+                        context.tr('orders.cancel_comment'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: commentController,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          hintText: context.tr('orders.cancel_comment'),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(context.tr('orders.cancel_no')),
+                ),
+                TextButton(
+                  onPressed: () {
+                    if (selectedReason == null || selectedReason!.isEmpty) {
+                      setDialogState(() {
+                        formError = context.tr('orders.cancel_reason_required');
+                      });
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop({
+                      'title': selectedReason!,
+                      'message': commentController.text.trim(),
+                    });
+                  },
+                  child: Text(context.tr('orders.cancel_yes')),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
 
-    if (confirmed == true) {
-      final orderApi = ref.read(orderApiProvider);
-      final result = await orderApi.cancelOrder(_order!.id);
+    if (resultData == null) return;
 
-      result.when(
-        ok: (_) async {
-          final remaining = await OrderActionLimitService.getRemainingActions(_order!.id);
-          setState(() {
-            _order = _order!.copyWith(isCancelled: true);
-            _remainingActions = remaining;
-          });
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(context.tr('orders.order_cancelled')),
-              backgroundColor: Colors.green,
-            ),
-          );
-          _loadOrderDetails();
-        },
-        err: (error) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${context.tr('common.error')}: $error'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        },
-      );
-    }
+    final orderApi = ref.read(orderApiProvider);
+    final result = await orderApi.cancelOrder(
+      _order!.id,
+      title: resultData['title'] ?? '',
+      message: resultData['message'],
+    );
+
+    result.when(
+      ok: (_) async {
+        final remaining =
+            await OrderActionLimitService.getRemainingActions(_order!.id);
+        setState(() {
+          _order = _order!.copyWith(isCancelled: true);
+          _remainingActions = remaining;
+        });
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.tr('orders.order_cancelled')),
+            backgroundColor: Colors.green,
+          ),
+        );
+        _loadOrderDetails();
+      },
+      err: (error) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${context.tr('common.error')}: $error'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _repeatOrder() async {

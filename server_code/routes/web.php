@@ -2,7 +2,9 @@
 
 use App\Models\Helper\Response;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\CardImageController;
 use App\Http\Controllers\InstallController;
+use App\Http\Controllers\LinkPreviewController;
 use App\Http\Controllers\UsersController;
 use \Illuminate\Support\Facades\Artisan;
 
@@ -20,6 +22,10 @@ use \Illuminate\Support\Facades\Artisan;
 
 
 Route::group(['middleware' => 'web'], function () {
+    // Уменьшенная карточка товара без обрезки. Файл кэшируется в uploads/.
+    Route::get('uploads/card-{file}', [CardImageController::class, 'show'])
+        ->where('file', 'product-[A-Za-z0-9._-]+');
+
     Route::get('install', [InstallController::class, 'install']);
     Route::get('update', [InstallController::class, 'update']);
 
@@ -33,6 +39,17 @@ Route::group(['middleware' => 'web'], function () {
         ->middleware('throttle:10,1');
     Route::post('user/otp/verify', [UsersController::class, 'verifyOtp'])
         ->middleware('throttle:20,1');
+
+    // Файлы проверки приложения. Явный маршрут, потому что в пути есть точка.
+    Route::get('.well-known/apple-app-site-association', [LinkPreviewController::class, 'appleAppSiteAssociation']);
+    Route::get('.well-known/assetlinks.json', [LinkPreviewController::class, 'assetLinks']);
+
+    // Превью ссылки (Telegram и др.) и переход в приложение с телефона.
+    Route::get('product/{id}', [LinkPreviewController::class, 'product'])
+        ->where('id', '[0-9]+');
+    Route::get('{slug}/product/{id}', [LinkPreviewController::class, 'product'])
+        ->where('slug', '[^/]+')
+        ->where('id', '[0-9]+');
 
     Route::get('{any}', function () {
 
